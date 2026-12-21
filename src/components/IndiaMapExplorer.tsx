@@ -36,10 +36,15 @@ import {
 } from '../utils/analytics';
 import { buildMapInsights } from '../utils/insights';
 import { InsightsPanel } from './InsightsPanel';
+import { ViewTabs } from './ViewTabs';
+
+type MapTab = 'map' | 'zones' | 'insights';
 
 interface IndiaMapExplorerProps {
   schools: School[];
   initialZone?: Zone | 'All';
+  onChangeZone: (zone: Zone | 'All') => void;
+  scopeLabel: string;
   pinnedIds: string[];
   onTogglePin: (id: string) => void;
   onOpenCompare: () => void;
@@ -70,11 +75,15 @@ const ZONE_HUBS: { zone: Zone; x: number; y: number; label: string }[] = [
 export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
   schools,
   initialZone = 'All',
+  onChangeZone,
+  scopeLabel,
   pinnedIds,
   onTogglePin,
   onOpenCompare,
 }) => {
-  const [selectedZone, setSelectedZone] = useState<Zone | 'All'>(initialZone);
+  const selectedZone = initialZone;
+  const setSelectedZone = (z: Zone | 'All') => onChangeZone(z);
+  const [activeTab, setActiveTab] = useState<MapTab>('map');
   const [selectedStateId, setSelectedStateId] = useState<string | null>(null);
   const [colorMode, setColorMode] = useState<'zone' | 'heatmap'>('zone');
   const [metric, setMetric] = useState<MapMetric>('composite');
@@ -237,7 +246,7 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
             India Map Explorer — Regional & School Comparison
           </h1>
           <p className="text-[13px] text-slate-500 mt-0.5">
-            Click any Zone (North / East / South / West) or State on the map to filter campuses and pin schools for side-by-side comparison
+            Showing <b className="text-slate-800">{scopeLabel}</b> · Click any Zone or State to filter campuses and pin schools for comparison
           </p>
         </div>
 
@@ -287,7 +296,18 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
         </div>
       </div>
 
-      {/* Main Split: Map + School Panel */}
+      <ViewTabs<MapTab>
+        activeTab={activeTab}
+        onChange={setActiveTab}
+        tabs={[
+          { id: 'map', label: 'Map & Campuses', badge: filteredSchools.length },
+          { id: 'zones', label: 'Zone Chart' },
+          { id: 'insights', label: 'Insights' },
+        ]}
+      />
+
+      {activeTab === 'map' && (
+      /* Main Split: Map + School Panel */
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
         <div className="card-surface p-4 xl:col-span-6 flex flex-col relative">
           <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
@@ -644,84 +664,122 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
           </div>
         </div>
       </div>
+      )}
 
-      {/* Dynamic Regional Insights */}
-      <InsightsPanel
-        title={`Regional Insights — ${
-          selectedStateName
-            ? `${selectedStateName}`
-            : selectedZone === 'All'
-            ? 'All India Portfolio'
-            : `${selectedZone} Zone`
-        }`}
-        subtitle="Automatically updates when you click any Zone or State on the map"
-        insights={buildMapInsights(
-          schools,
-          filteredSchools,
-          selectedStateName ?? (selectedZone === 'All' ? 'All India' : `${selectedZone} Zone`)
-        )}
-      />
+      {activeTab === 'insights' && (
+        <InsightsPanel
+          title={`Regional Insights — ${
+            selectedStateName
+              ? `${selectedStateName}`
+              : selectedZone === 'All'
+              ? 'All India Portfolio'
+              : `${selectedZone} Zone`
+          }`}
+          subtitle="Automatically updates when you click any Zone or State on the map"
+          insights={buildMapInsights(
+            schools,
+            filteredSchools,
+            selectedStateName ?? (selectedZone === 'All' ? 'All India' : `${selectedZone} Zone`)
+          )}
+        />
+      )}
 
-      {/* Bottom Zone Comparative Bar Chart */}
-      <div className="card-surface p-5">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
-          <div>
-            <h2 className="text-[15px] font-bold text-[#114b9e]">
-              Zone Benchmark Comparison — {currentMetricMeta.label}
-            </h2>
-            <p className="text-xs text-slate-500">
-              Comparing North, East, South, and West zones against All-India Portfolio Average ({groupMetricAvg}
-              {currentMetricMeta.unit})
-            </p>
+      {activeTab === 'zones' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {zoneCompareChart.map((z) => {
+              const delta = round1(z.value - groupMetricAvg);
+              const good = metric === 'needImprovement' ? delta <= 0 : delta >= 0;
+              return (
+                <button
+                  key={z.zone}
+                  onClick={() => handleZoneClick(z.zone)}
+                  className={`card-surface p-4 text-left transition-all border ${
+                    selectedZone === z.zone ? 'border-[#114b9e] ring-1 ring-[#114b9e]/30' : 'border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-600">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: z.fill }} />
+                      {z.zone} Zone
+                    </span>
+                    <span className="text-[10.5px] font-semibold text-slate-400">{z.count} schools</span>
+                  </div>
+                  <div className="flex items-baseline gap-2 mt-1.5">
+                    <span className="text-[22px] font-extrabold text-slate-900">
+                      {z.value}{currentMetricMeta.unit}
+                    </span>
+                    <span className={`text-[11px] font-bold ${good ? 'text-emerald-600' : 'text-rose-600'}`}>
+                      {delta >= 0 ? '+' : ''}{delta}{currentMetricMeta.unit}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-400">vs. Group avg ({groupMetricAvg}{currentMetricMeta.unit})</div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="card-surface p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+              <div>
+                <h2 className="text-[15px] font-bold text-[#114b9e]">
+                  Zone Benchmark Comparison — {currentMetricMeta.label}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Comparing North, East, South, and West zones against All-India Portfolio Average ({groupMetricAvg}
+                  {currentMetricMeta.unit})
+                </p>
+              </div>
+            </div>
+            <div className="h-[340px] min-h-[340px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={zoneCompareChart} margin={{ top: 18, right: 98, left: 0, bottom: 5 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis
+                    dataKey="zone"
+                    tickFormatter={(v) => `${v} Zone`}
+                    tick={{ fontSize: 12, fontWeight: 600, fill: '#334155' }}
+                  />
+                  <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
+                  <Tooltip
+                    formatter={(val: number) => [`${val}${currentMetricMeta.unit}`, currentMetricMeta.label]}
+                  />
+                  <ReferenceLine
+                    y={groupMetricAvg}
+                    stroke="#f59e0b"
+                    strokeDasharray="5 4"
+                    strokeWidth={2}
+                    label={{
+                      value: `Avg: ${groupMetricAvg}${currentMetricMeta.unit}`,
+                      position: 'right',
+                      fill: '#b45309',
+                      fontSize: 11,
+                      fontWeight: 700,
+                    }}
+                  />
+                  <Bar
+                    dataKey="value"
+                    radius={[8, 8, 0, 0]}
+                    barSize={64}
+                    className="cursor-pointer"
+                    onClick={(d) => {
+                      if (d && d.zone) handleZoneClick(d.zone as Zone);
+                    }}
+                  >
+                    {zoneCompareChart.map((entry) => (
+                      <Cell
+                        key={entry.zone}
+                        fill={entry.fill}
+                        fillOpacity={selectedZone === 'All' || selectedZone === entry.zone ? 0.92 : 0.3}
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           </div>
         </div>
-        <div className="h-[220px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={zoneCompareChart} margin={{ top: 14, right: 24, left: 0, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-              <XAxis
-                dataKey="zone"
-                tickFormatter={(v) => `${v} Zone`}
-                tick={{ fontSize: 12, fontWeight: 600, fill: '#334155' }}
-              />
-              <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
-              <Tooltip
-                formatter={(val: number) => [`${val}${currentMetricMeta.unit}`, currentMetricMeta.label]}
-              />
-              <ReferenceLine
-                y={groupMetricAvg}
-                stroke="#f59e0b"
-                strokeDasharray="5 4"
-                strokeWidth={2}
-                label={{
-                  value: `Group Avg: ${groupMetricAvg}`,
-                  position: 'insideTopRight',
-                  fill: '#b45309',
-                  fontSize: 11,
-                  fontWeight: 700,
-                }}
-              />
-              <Bar
-                dataKey="value"
-                radius={[8, 8, 0, 0]}
-                barSize={58}
-                className="cursor-pointer"
-                onClick={(d) => {
-                  if (d && d.zone) handleZoneClick(d.zone as Zone);
-                }}
-              >
-                {zoneCompareChart.map((entry) => (
-                  <Cell
-                    key={entry.zone}
-                    fill={entry.fill}
-                    fillOpacity={selectedZone === 'All' || selectedZone === entry.zone ? 0.92 : 0.3}
-                  />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
+      )}
     </div>
   );
 };

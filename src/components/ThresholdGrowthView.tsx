@@ -37,14 +37,22 @@ import {
 import { avg, formatNumberIN, round1, ZONES } from '../utils/analytics';
 import { buildThresholdInsights } from '../utils/insights';
 import { InsightsPanel } from './InsightsPanel';
+import { ViewTabs } from './ViewTabs';
 
 interface ThresholdGrowthViewProps {
-  schools: School[];
+  rawSchools: School[];
+  scopedSchools: School[];
+  globalGrade: GradeKey;
+  globalSubjects: string[];
+  zoneFilter: Zone | 'All';
+  onChangeGrade: (g: GradeKey) => void;
+  onToggleSubject: (name: string) => void;
+  onSelectAllCommon: () => void;
   pinnedIds: string[];
   onTogglePin: (id: string) => void;
 }
 
-type ActiveScaleTab = 'performance' | 'growth';
+type ActiveScaleTab = 'performance' | 'growth' | 'insights';
 type DisplayMode = 'butterfly' | 'list';
 type GrowthFocus = 'extremes' | 'declining' | 'growing' | 'flat' | 'all';
 
@@ -66,24 +74,29 @@ interface SubjectScaleRow {
 }
 
 const BAND_COLORS = {
-  needImp: '#ef4444', // 0-40% (left of 0)
-  adequate: '#f59e0b', // 41-60% (right of 0, inner)
-  good: '#2563eb', // 61-80% (right of 0, middle)
-  excellent: '#059669', // 81-100% (right of 0, outer)
+  needImp: '#ef4444', // 0-40% Need Improvement (left of 0, coral red)
+  adequate: '#f59e0b', // 41-60% Adequate (warm amber)
+  good: '#3b82f6', // 61-80% Good (royal blue)
+  excellent: '#10b981', // 81-100% Excellent (emerald green)
 };
 
 const PAGE_SIZE = 15;
 
 export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
-  schools,
+  rawSchools: schools,
+  scopedSchools,
+  globalGrade: selectedGrade,
+  globalSubjects,
+  zoneFilter,
+  onChangeGrade,
+  onToggleSubject: onGlobalToggleSubject,
+  onSelectAllCommon,
   pinnedIds,
   onTogglePin,
 }) => {
   const [activeTab, setActiveTab] = useState<ActiveScaleTab>('performance');
-  const [zoneFilter, setZoneFilter] = useState<Zone | 'All'>('All');
+  const [optionalChecked, setOptionalChecked] = useState<string[]>([]);
 
-  // Common Subject 4-Band Butterfly state
-  const [selectedGrade, setSelectedGrade] = useState<GradeKey>('Class 10');
   const allGradeSubjects = useMemo(
     () => getAllSubjectsForGrade(selectedGrade),
     [selectedGrade]
@@ -92,9 +105,14 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
     () => getCommonSubjectsForGrade(selectedGrade),
     [selectedGrade]
   );
-  const [checkedSubjects, setCheckedSubjects] = useState<string[]>(() =>
-    getCommonSubjectsForGrade('Class 10')
-  );
+  // Effective checked subjects = global common subjects + any optional subject toggled locally
+  const checkedSubjects = useMemo(() => {
+    const validOpt = optionalChecked.filter((n) =>
+      allGradeSubjects.some((m) => m.name === n && !m.isCommon)
+    );
+    return [...globalSubjects, ...validOpt];
+  }, [globalSubjects, optionalChecked, allGradeSubjects]);
+
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc'); // asc = least 0-40% first (#1 best)
   const [displayMode, setDisplayMode] = useState<DisplayMode>('butterfly');
   const [searchQuery, setSearchQuery] = useState('');
@@ -106,28 +124,29 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
   const [growthPage, setGrowthPage] = useState(0);
 
   const handleGradeChange = (g: GradeKey) => {
-    setSelectedGrade(g);
-    setCheckedSubjects(getCommonSubjectsForGrade(g));
+    setOptionalChecked([]);
+    onChangeGrade(g);
     setScorePage(0);
   };
 
   const toggleSubject = (name: string) => {
-    setCheckedSubjects((prev) => {
-      if (prev.includes(name)) {
-        if (prev.length === 1) return prev; // Keep at least 1 checked
-        return prev.filter((x) => x !== name);
-      }
-      return [...prev, name];
-    });
+    const meta = allGradeSubjects.find((m) => m.name === name);
+    if (meta?.isCommon) {
+      onGlobalToggleSubject(name);
+    } else {
+      setOptionalChecked((prev) =>
+        prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]
+      );
+    }
     setScorePage(0);
   };
 
   const hasOptionalChecked = useMemo(
     () =>
-      checkedSubjects.some(
-        (name) => !allGradeSubjects.find((s) => s.name === name)?.isCommon
+      optionalChecked.some((name) =>
+        allGradeSubjects.some((s) => s.name === name && !s.isCommon)
       ),
-    [checkedSubjects, allGradeSubjects]
+    [optionalChecked, allGradeSubjects]
   );
 
   // Actual school coverage count per subject in selected grade (out of all 160)
@@ -140,11 +159,6 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
     }
     return map;
   }, [schools, selectedGrade, allGradeSubjects]);
-
-  const scopedSchools = useMemo(
-    () => (zoneFilter === 'All' ? schools : schools.filter((s) => s.zone === zoneFilter)),
-    [schools, zoneFilter]
-  );
 
   // Build aggregated 4-band distribution across selected subjects
   const subjectScaleRows: SubjectScaleRow[] = useMemo(() => {
@@ -373,59 +387,25 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
   return (
     <div className="space-y-4 sm:space-y-5">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-        <div>
-          <h1 className="text-[20px] sm:text-[22px] font-bold text-[#114b9e] tracking-tight flex items-center gap-2">
-            <SlidersHorizontal className="w-5 h-5 sm:w-6 sm:h-6 text-[#f97316] shrink-0" />
-            Threshold &amp; Growth Scale
-          </h1>
-          <p className="text-[12.5px] sm:text-[13px] text-slate-500 mt-0.5">
-            Compare all schools across selected <b>common subjects</b> using a diverging <b>4-band butterfly scale</b> (0–40% left vs. 41–100% right) and <b>0% growth scale</b>
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="inline-flex bg-white border border-slate-200 rounded-lg p-1 shadow-xs">
-            <button
-              onClick={() => setActiveTab('performance')}
-              className={`px-3 sm:px-3.5 py-1.5 rounded-md text-xs font-bold transition-all ${
-                activeTab === 'performance'
-                  ? 'bg-[#114b9e] text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              4-Band Common Scale
-            </button>
-            <button
-              onClick={() => setActiveTab('growth')}
-              className={`px-3 sm:px-3.5 py-1.5 rounded-md text-xs font-bold transition-all ${
-                activeTab === 'growth'
-                  ? 'bg-[#114b9e] text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              0% Growth Ratio
-            </button>
-          </div>
-
-          <select
-            value={zoneFilter}
-            onChange={(e) => {
-              setZoneFilter(e.target.value as Zone | 'All');
-              setScorePage(0);
-              setGrowthPage(0);
-            }}
-            className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 shadow-xs focus:outline-none"
-          >
-            <option value="All">Zone: All India ({schools.length})</option>
-            {ZONES.map((z) => (
-              <option key={z} value={z}>
-                Zone: {z} ({schools.filter((s) => s.zone === z).length})
-              </option>
-            ))}
-          </select>
-        </div>
+      <div>
+        <h1 className="text-[20px] sm:text-[22px] font-bold text-[#114b9e] tracking-tight flex items-center gap-2">
+          <SlidersHorizontal className="w-5 h-5 sm:w-6 sm:h-6 text-[#f97316] shrink-0" />
+          Threshold &amp; Growth Scale
+        </h1>
+        <p className="text-[12.5px] sm:text-[13px] text-slate-500 mt-0.5">
+          Compare all schools across selected <b>common subjects</b> using a diverging <b>4-band butterfly scale</b> (0–40% left vs. 41–100% right) and <b>0% growth scale</b>
+        </p>
       </div>
+
+      <ViewTabs<ActiveScaleTab>
+        activeTab={activeTab}
+        onChange={setActiveTab}
+        tabs={[
+          { id: 'performance', label: '4-Band Scale' },
+          { id: 'growth', label: '0% Growth Ratio' },
+          { id: 'insights', label: 'Insights' },
+        ]}
+      />
 
       {/* ========================================================
           TAB 1: 4-BAND COMMON SUBJECT BUTTERFLY SCALE (MATCHING IMAGE)
@@ -473,21 +453,13 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
                 <div className="flex items-center gap-2.5 text-[11px] font-bold">
                   <button
                     onClick={() => {
-                      setCheckedSubjects([...commonSubjectNames]);
+                      setOptionalChecked([]);
+                      onSelectAllCommon();
                       setScorePage(0);
                     }}
                     className="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200"
                   >
                     Select All Common ({commonSubjectNames.length})
-                  </button>
-                  <button
-                    onClick={() => {
-                      setCheckedSubjects([commonSubjectNames[0]]);
-                      setScorePage(0);
-                    }}
-                    className="text-slate-500 hover:text-slate-800 hover:underline"
-                  >
-                    Only {commonSubjectNames[0]}
                   </button>
                 </div>
               </div>
@@ -543,7 +515,7 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
 
           {/* 4-Band Portfolio Summary Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="card-surface p-3.5 border-rose-200 bg-rose-50/40">
+            <div className="card-surface p-3.5 border-rose-200 bg-rose-50/45">
               <div className="text-[10.5px] font-extrabold uppercase text-rose-700">
                 0–40% · Need Imp. (Left)
               </div>
@@ -554,29 +526,29 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
                 {formatNumberIN(scaleTotals.b40)} student entries
               </div>
             </div>
-            <div className="card-surface p-3.5 border-amber-200 bg-amber-50/40">
+            <div className="card-surface p-3.5 border-amber-200 bg-amber-50/45">
               <div className="text-[10.5px] font-extrabold uppercase text-amber-700">
                 41–60% · Adequate
               </div>
-              <div className="text-[22px] font-extrabold text-amber-700 mt-0.5">
+              <div className="text-[22px] font-extrabold text-amber-600 mt-0.5">
                 {scaleTotals.adeqPct}%
               </div>
-              <div className="text-[10.5px] text-slate-600">Right of 0 (inner band)</div>
+              <div className="text-[10.5px] text-slate-600">Right of 0 (amber)</div>
             </div>
-            <div className="card-surface p-3.5 border-blue-200 bg-blue-50/40">
-              <div className="text-[10.5px] font-extrabold uppercase text-[#114b9e]">
+            <div className="card-surface p-3.5 border-blue-200 bg-blue-50/45">
+              <div className="text-[10.5px] font-extrabold uppercase text-blue-700">
                 61–80% · Good
               </div>
-              <div className="text-[22px] font-extrabold text-[#114b9e] mt-0.5">
+              <div className="text-[22px] font-extrabold text-blue-600 mt-0.5">
                 {scaleTotals.goodPct}%
               </div>
-              <div className="text-[10.5px] text-slate-600">Right of 0 (middle band)</div>
+              <div className="text-[10.5px] text-slate-600">Right of 0 (blue)</div>
             </div>
-            <div className="card-surface p-3.5 border-emerald-200 bg-emerald-50/40">
+            <div className="card-surface p-3.5 border-emerald-200 bg-emerald-50/45">
               <div className="text-[10.5px] font-extrabold uppercase text-emerald-700">
                 81–100% · Excellent
               </div>
-              <div className="text-[22px] font-extrabold text-emerald-700 mt-0.5">
+              <div className="text-[22px] font-extrabold text-emerald-600 mt-0.5">
                 {scaleTotals.excPct}%
               </div>
               <div className="text-[10.5px] text-slate-600">
@@ -657,22 +629,34 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
               </div>
             </div>
 
-            {/* 4-Band Color Legend */}
+            {/* 4-Band Color Legend (Grey Left vs Graduated Blues Right) */}
             <div className="flex items-center justify-center sm:justify-start gap-x-5 gap-y-2 flex-wrap text-[11px] font-bold text-slate-700 pb-2 border-b border-slate-100">
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs" style={{ backgroundColor: BAND_COLORS.needImp }} />
+                <span
+                  className="w-3.5 h-3 rounded-[2px] border border-slate-700"
+                  style={{ backgroundColor: BAND_COLORS.needImp }}
+                />
                 0–40% Need Improvement <span className="font-normal text-slate-400">(← left of 0)</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs" style={{ backgroundColor: BAND_COLORS.adequate }} />
+                <span
+                  className="w-3.5 h-3 rounded-[2px] border border-slate-700"
+                  style={{ backgroundColor: BAND_COLORS.adequate }}
+                />
                 41–60% Adequate
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs" style={{ backgroundColor: BAND_COLORS.good }} />
+                <span
+                  className="w-3.5 h-3 rounded-[2px] border border-slate-700"
+                  style={{ backgroundColor: BAND_COLORS.good }}
+                />
                 61–80% Good
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs" style={{ backgroundColor: BAND_COLORS.excellent }} />
+                <span
+                  className="w-3.5 h-3 rounded-[2px] border border-slate-700"
+                  style={{ backgroundColor: BAND_COLORS.excellent }}
+                />
                 81–100% Excellent <span className="font-normal text-slate-400">(right of 0 →)</span>
               </span>
             </div>
@@ -747,7 +731,7 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
                         <span className="font-extrabold text-rose-600">{row.below40Pct}% &lt;40</span>
                         <span className="font-bold text-amber-600">{row.adequatePct}%</span>
                         <span className="font-bold text-blue-600">{row.goodPct}%</span>
-                        <span className="font-bold text-emerald-700">{row.excellentPct}%</span>
+                        <span className="font-bold text-emerald-600">{row.excellentPct}%</span>
                       </div>
                     </div>
                   );
@@ -908,18 +892,21 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
         </div>
       )}
 
-      {/* Dynamic Insights */}
-      <InsightsPanel
-        title="Threshold & Growth Insights"
-        subtitle="Flags sub-40% critical schools, borderline risks, complacency drops, and turnaround stars"
-        insights={buildThresholdInsights(scopedSchools)}
-      />
+      {activeTab === 'insights' && (
+        <InsightsPanel
+          title={`Threshold & Growth Insights — ${selectedGrade}`}
+          subtitle={`Flags sub-40% critical schools, borderline risks, complacency drops, and turnaround stars for ${selectedGrade} (${checkedSubjects.length} ${checkedSubjects.length === 1 ? 'subject' : 'subjects'})`}
+          insights={buildThresholdInsights(subjectScaleRows.map((r) => ({ ...r.school, academicScore: r.avgScore, needImprovementPct: r.below40Pct })))}
+        />
+      )}
     </div>
   );
 };
 
 // =========================================================================
-// 2-Column Diverging Stacked 4-Band Butterfly Panel (matches user's image!)
+// 2-Column Diverging Stacked 4-Band Butterfly Panel (exact publication format)
+// Grey (0–40% left of 0) vs. Graduated Blues (41–60 / 61–80 / 81–100 right of 0)
+// Crisp dark outlines, horizontal+vertical dotted grid, full-row blue highlight
 // =========================================================================
 const ButterflyPanel: React.FC<{
   title: string;
@@ -930,27 +917,24 @@ const ButterflyPanel: React.FC<{
   pinnedIds: string[];
   onTogglePin: (id: string) => void;
 }> = ({ title, rows, startRank, hoveredRowId, onHover, pinnedIds, onTogglePin }) => {
-  // Symmetric axis scale: left side 100..0 (0-40% Need Imp), right side 0..100 (41-100% stacked)
-  // Using 55% max left / 100% max right visually balances data cleanly OR exact symmetric 100..0..100
-  // Let's use exact 50..0..100? Wait: user's image uses crisp symmetric or 80..0..100 with dashed ticks!
-  // Symmetric -100..0..100 guarantees true visual fairness (1% left == 1% right).
+  // Symmetric axis scale: 100 80 60 40 20 0 20 40 60 80 100
   const ticks = [-100, -80, -60, -40, -20, 0, 20, 40, 60, 80, 100];
   const hoveredRow = rows.find((r) => r.school.id === hoveredRowId);
   const hoveredIdx = hoveredRow ? rows.indexOf(hoveredRow) : -1;
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white overflow-hidden relative flex flex-col">
-      <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[11px] font-bold text-slate-700">
+    <div className="flex flex-col">
+      <div className="mb-1.5 px-1 flex items-center justify-between text-[11px] font-bold text-slate-700">
         <span>{title}</span>
         <span className="text-[10px] font-semibold text-slate-400">
-          {rows.length} rows
+          {rows.length} schools
         </span>
       </div>
 
-      {/* Main stacked bars container */}
-      <div className="relative px-2 py-2 flex-1">
-        {/* Vertical dashed grid lines across the chart */}
-        <div className="pointer-events-none absolute inset-y-2 left-2 right-2">
+      {/* Crisp black-framed plot box matching reference image */}
+      <div className="relative border border-slate-800 bg-white overflow-visible">
+        {/* Background vertical gridlines */}
+        <div className="pointer-events-none absolute inset-0 left-[68px] sm:left-[88px] right-0">
           {ticks.map((t) => {
             const pct = ((t + 100) / 200) * 100;
             return (
@@ -961,8 +945,8 @@ const ButterflyPanel: React.FC<{
                   left: `${pct}%`,
                   borderLeft:
                     t === 0
-                      ? '2px solid #0f172a'
-                      : '1px dashed rgba(148,163,184,0.45)',
+                      ? '1.5px solid #0f172a'
+                      : '1px dotted rgba(100,116,139,0.45)',
                   zIndex: t === 0 ? 15 : 0,
                 }}
               />
@@ -970,40 +954,54 @@ const ButterflyPanel: React.FC<{
           })}
         </div>
 
-        {/* School rows stacked cleanly */}
-        <div className="relative z-10 space-y-[1.5px]">
-          {rows.map((row) => {
+        {/* School rows with generous spacing & subtle horizontal dotted guide */}
+        <div className="relative z-10 py-1">
+          {rows.map((row, idx) => {
             const isHovered = hoveredRowId === row.school.id;
             const isPinned = pinnedIds.includes(row.school.id);
+            const rankNum = startRank + idx;
             return (
               <div
                 key={row.school.id}
                 onMouseEnter={() => onHover(row.school.id)}
                 onMouseLeave={() => onHover(null)}
                 onClick={() => onTogglePin(row.school.id)}
-                className={`relative cursor-pointer transition-colors rounded-[2px] py-[1px] ${
+                className={`relative flex items-center cursor-pointer transition-colors px-0 py-[2px] border-b border-dotted border-slate-200/80 last:border-b-0 ${
                   isHovered
-                    ? 'bg-sky-200/75 ring-1 ring-sky-400'
+                    ? 'bg-[#c9dce9]/80'
                     : isPinned
-                    ? 'bg-orange-100/80'
+                    ? 'bg-amber-100/75'
                     : ''
                 }`}
               >
-                <DivergingBarTrack row={row} height={7} />
+                {/* Compact Rank + City Label Column */}
+                <div className="w-[68px] sm:w-[88px] shrink-0 px-1.5 flex items-center gap-1 text-[8.5px] leading-none overflow-hidden select-none">
+                  <span className="font-bold text-slate-500 w-[20px] shrink-0 text-right">
+                    {rankNum}
+                  </span>
+                  <span className={`truncate ${isHovered ? 'font-extrabold text-slate-900' : 'font-medium text-slate-700'}`}>
+                    {row.school.city}
+                  </span>
+                </div>
+
+                {/* Diverging Bar Track */}
+                <div className="flex-1 min-w-0">
+                  <DivergingBarTrack row={row} height={8.5} />
+                </div>
               </div>
             );
           })}
         </div>
 
-        {/* Dynamic floating tooltip on hover */}
+        {/* Floating Tooltip positioned cleanly */}
         {hoveredRow && (
           <div
-            className="pointer-events-none absolute z-30 left-1/2 -translate-x-1/2 bg-slate-900/95 text-white rounded-xl px-3.5 py-2.5 shadow-2xl border border-white/15 text-[11px] min-w-[235px]"
+            className="pointer-events-none absolute z-30 left-1/2 -translate-x-1/2 bg-slate-900/95 text-white rounded-xl px-3.5 py-2.5 shadow-2xl border border-white/15 text-[11px] min-w-[245px]"
             style={{
               top:
                 hoveredIdx > rows.length * 0.65
-                  ? Math.max(8, hoveredIdx * 9.5 - 115)
-                  : hoveredIdx * 9.5 + 18,
+                  ? Math.max(8, hoveredIdx * 13.5 - 122)
+                  : hoveredIdx * 13.5 + 22,
             }}
           >
             <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/15">
@@ -1016,19 +1014,19 @@ const ButterflyPanel: React.FC<{
             </div>
             <div className="grid grid-cols-2 gap-x-4 gap-y-1 mt-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-rose-300 font-semibold">0–40%:</span>
+                <span className="text-rose-300 font-semibold">0–40% Need Imp:</span>
                 <b>{hoveredRow.below40Pct}% ({hoveredRow.below40Count})</b>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-amber-300 font-semibold">41–60%:</span>
+                <span className="text-amber-300 font-semibold">41–60% Adeq.:</span>
                 <b>{hoveredRow.adequatePct}%</b>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-blue-300 font-semibold">61–80%:</span>
+                <span className="text-blue-300 font-semibold">61–80% Good:</span>
                 <b>{hoveredRow.goodPct}%</b>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-emerald-300 font-semibold">81–100%:</span>
+                <span className="text-emerald-300 font-semibold">81–100% Exc.:</span>
                 <b>{hoveredRow.excellentPct}%</b>
               </div>
             </div>
@@ -1039,9 +1037,10 @@ const ButterflyPanel: React.FC<{
         )}
       </div>
 
-      {/* Bottom symmetric numeric axis (100 80 60 40 20 0 20 40 60 80 100) */}
-      <div className="px-2 pb-2 pt-1 border-t border-slate-100 bg-slate-50/70">
-        <div className="relative h-4 text-[9.5px] font-semibold text-slate-500">
+      {/* Bottom symmetric numeric axis (100 80 60 40 20 0 20 40 60 80 100) aligned with bars */}
+      <div className="flex pt-1">
+        <div className="w-[68px] sm:w-[88px] shrink-0" />
+        <div className="flex-1 relative h-4 text-[9.5px] font-semibold text-slate-700">
           {ticks.map((t) => {
             const pct = ((t + 100) / 200) * 100;
             return (
@@ -1055,62 +1054,77 @@ const ButterflyPanel: React.FC<{
             );
           })}
         </div>
-        <div className="flex justify-between text-[9px] font-bold uppercase tracking-wider mt-0.5 px-1">
-          <span className="text-rose-600">← Need Improvement (0–40%)</span>
-          <span className="text-emerald-700">41–100% Stacked →</span>
+      </div>
+      <div className="flex text-[9px] font-bold uppercase tracking-wider mt-0.5">
+        <div className="w-[68px] sm:w-[88px] shrink-0" />
+        <div className="flex-1 flex justify-between px-0.5">
+          <span className="text-rose-600">← 0–40% Need Improvement</span>
+          <span className="text-emerald-700">41–100% (Adequate · Good · Excellent) →</span>
         </div>
       </div>
     </div>
   );
 };
 
-// Reusable exact diverging 4-band bar centered at 50% (0% origin)
+// Reusable crisp black-bordered diverging 4-band bar centered at 50% (0% origin)
 const DivergingBarTrack: React.FC<{ row: SubjectScaleRow; height: number }> = ({
   row,
   height,
 }) => {
-  // Left half = 0..50% of track width maps to 100..0% of students below 40
   const leftWidth = Math.min(50, (row.below40Pct / 100) * 50);
-  // Right half = 50..100% of track width maps to 0..100% stacked Adequate + Good + Excellent
   const adeqWidth = (row.adequatePct / 100) * 50;
   const goodWidth = (row.goodPct / 100) * 50;
   const excWidth = (row.excellentPct / 100) * 50;
+  const rightTotal = adeqWidth + goodWidth + excWidth;
 
   return (
     <div className="relative w-full" style={{ height }}>
-      {/* Left of 0: 0–40% Need Improvement */}
-      <div
-        className="absolute top-0 bottom-0 border border-slate-900/20"
-        style={{
-          right: '50%',
-          width: `${leftWidth}%`,
-          backgroundColor: BAND_COLORS.needImp,
-        }}
-      />
-      {/* Right of 0: 41–60% Adequate -> 61–80% Good -> 81–100% Excellent */}
-      <div
-        className="absolute top-0 bottom-0 flex"
-        style={{ left: '50%', width: `${adeqWidth + goodWidth + excWidth}%` }}
-      >
-        {adeqWidth > 0 && (
-          <div
-            className="h-full border-y border-r border-slate-900/15"
-            style={{ width: `${(adeqWidth / (adeqWidth + goodWidth + excWidth)) * 100}%`, backgroundColor: BAND_COLORS.adequate }}
-          />
-        )}
-        {goodWidth > 0 && (
-          <div
-            className="h-full border-y border-r border-slate-900/15"
-            style={{ width: `${(goodWidth / (adeqWidth + goodWidth + excWidth)) * 100}%`, backgroundColor: BAND_COLORS.good }}
-          />
-        )}
-        {excWidth > 0 && (
-          <div
-            className="h-full border-y border-r border-slate-900/15"
-            style={{ width: `${(excWidth / (adeqWidth + goodWidth + excWidth)) * 100}%`, backgroundColor: BAND_COLORS.excellent }}
-          />
-        )}
-      </div>
+      {/* Left of 0: 0–40% Need Improvement (cool neutral grey + crisp dark border) */}
+      {leftWidth > 0 && (
+        <div
+          className="absolute top-0 bottom-0 border border-slate-800/85"
+          style={{
+            right: '50%',
+            width: `${leftWidth}%`,
+            backgroundColor: BAND_COLORS.needImp,
+          }}
+        />
+      )}
+      {/* Right of 0: Graduated Blues stacked (41–60 Light -> 61–80 Medium -> 81–100 Deep Royal) */}
+      {rightTotal > 0 && (
+        <div
+          className="absolute top-0 bottom-0 flex border-y border-r border-slate-800/85"
+          style={{ left: '50%', width: `${rightTotal}%` }}
+        >
+          {adeqWidth > 0 && (
+            <div
+              className="h-full border-r border-slate-800/70"
+              style={{
+                width: `${(adeqWidth / rightTotal) * 100}%`,
+                backgroundColor: BAND_COLORS.adequate,
+              }}
+            />
+          )}
+          {goodWidth > 0 && (
+            <div
+              className="h-full border-r border-slate-800/70"
+              style={{
+                width: `${(goodWidth / rightTotal) * 100}%`,
+                backgroundColor: BAND_COLORS.good,
+              }}
+            />
+          )}
+          {excWidth > 0 && (
+            <div
+              className="h-full"
+              style={{
+                width: `${(excWidth / rightTotal) * 100}%`,
+                backgroundColor: BAND_COLORS.excellent,
+              }}
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 };

@@ -9,373 +9,702 @@ import {
   Legend,
   ResponsiveContainer,
 } from 'recharts';
-import { Award, Brain, BookOpen, Info } from 'lucide-react';
+import {
+  Award,
+  Plus,
+  X,
+  Search,
+  Sparkles,
+  CheckSquare,
+  Square,
+  Download,
+  TrendingUp,
+  AlertTriangle,
+  Brain,
+  Users,
+} from 'lucide-react';
 import { BloomStageScores, School, Zone } from '../types/school';
-import { ALIGN_CORE_BENCHMARKS, SKILL_DEPTH_COLORS, ZONE_COLORS } from '../data/benchmarks';
-import { avg, round1, ZONES } from '../utils/analytics';
-import { buildCompetencyInsights } from '../utils/insights';
-import { InsightsPanel } from './InsightsPanel';
+import { COMPARE_COLORS, SKILL_DEPTH_COLORS, ZONE_COLORS } from '../data/benchmarks';
+import { round1, ZONES } from '../utils/analytics';
+import { ViewTabs } from './ViewTabs';
+
+type CompTab = 'compare' | 'table' | 'insights';
+type StageKey = 'grade3' | 'grade6' | 'grade9';
+type SortKey = 'hots' | 'lots' | 'remember' | 'understand' | 'apply' | 'analyze' | 'evaluate' | 'create';
 
 interface CoreCompetencyViewProps {
   schools: School[];
 }
 
-type StageKey = 'grade3' | 'grade6' | 'grade9';
-
-const STAGE_META: Record<StageKey, { label: string; subtitle: string }> = {
-  grade3: {
-    label: 'Foundational (Grade 3)',
-    subtitle: 'Early Bloom’s mastery from Recall to Creation',
-  },
-  grade6: {
-    label: 'Preparatory (Grade 6)',
-    subtitle: 'Mid-primary application & analysis',
-  },
-  grade9: {
-    label: 'Middle (Grade 9)',
-    subtitle: 'Higher-order reasoning & synthesis',
-  },
+const STAGE_META: Record<StageKey, { short: string; label: string }> = {
+  grade3: { short: 'Grade 3', label: 'Foundational (Grade 3)' },
+  grade6: { short: 'Grade 6', label: 'Preparatory (Grade 6)' },
+  grade9: { short: 'Grade 9', label: 'Middle (Grade 9)' },
 };
 
+const BLOOM_LEVELS: {
+  key: keyof BloomStageScores;
+  label: string;
+  tier: 'LOTS' | 'HOTS';
+  desc: string;
+}[] = [
+  { key: 'remember', label: 'Remember', tier: 'LOTS', desc: 'Recall facts & definitions' },
+  { key: 'understand', label: 'Understand', tier: 'LOTS', desc: 'Explain ideas & concepts' },
+  { key: 'apply', label: 'Apply', tier: 'HOTS', desc: 'Use knowledge in new situations' },
+  { key: 'analyze', label: 'Analyze', tier: 'HOTS', desc: 'Compare, break down & link ideas' },
+  { key: 'evaluate', label: 'Evaluate', tier: 'HOTS', desc: 'Judge & justify decisions' },
+  { key: 'create', label: 'Create', tier: 'HOTS', desc: 'Produce original solutions' },
+];
+
+function computeLotsHots(b: BloomStageScores) {
+  const lots = round1((b.remember + b.understand) / 2);
+  const hots = round1((b.apply + b.analyze + b.evaluate + b.create) / 4);
+  return { lots, hots, drop: round1(lots - hots) };
+}
+
+function getScoreBadgeStyle(val: number): React.CSSProperties {
+  if (val >= 78) return { backgroundColor: '#dcfce7', color: '#166534' };
+  if (val >= 62) return { backgroundColor: '#dbeafe', color: '#1e40af' };
+  if (val >= 46) return { backgroundColor: '#fef3c7', color: '#92400e' };
+  return { backgroundColor: '#fee2e2', color: '#991b1b' };
+}
+
 export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools }) => {
+  const [activeTab, setActiveTab] = useState<CompTab>('compare');
   const [stage, setStage] = useState<StageKey>('grade6');
-  const [scope, setScope] = useState<string>('All');
+  const [zoneFilter, setZoneFilter] = useState<Zone | 'All'>('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortKey>('hots');
+  const [sortAsc, setSortAsc] = useState(false);
 
-  const scopedSchools = useMemo(() => {
-    if (scope === 'All') return schools;
-    if (ZONES.includes(scope as Zone)) return schools.filter((s) => s.zone === scope);
-    return schools.filter((s) => s.id === scope);
-  }, [schools, scope]);
+  // Default selection: 1 top school from each of the 4 zones for immediate side-by-side comparison
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => {
+    return ZONES.map((z) => {
+      const top = [...schools]
+        .filter((s) => s.zone === z)
+        .sort((a, b) => {
+          const ha = computeLotsHots(a.coreCompetency.grade6).hots;
+          const hb = computeLotsHots(b.coreCompetency.grade6).hots;
+          return hb - ha;
+        })[0];
+      return top?.id;
+    }).filter(Boolean) as string[];
+  });
 
-  const scopeLabel = useMemo(() => {
-    if (scope === 'All') return 'All 160 Schools';
-    if (ZONES.includes(scope as Zone)) return `${scope} Zone`;
-    const found = schools.find((s) => s.id === scope);
-    return found ? found.city : 'Selected';
-  }, [schools, scope]);
-
-  const bloomData = useMemo(() => {
-    const items = ALIGN_CORE_BENCHMARKS[stage];
-    return items.map((item) => {
-      const k = item.key as keyof BloomStageScores;
-      const groupVal = round1(avg(scopedSchools.map((s) => s.coreCompetency[stage][k])));
-      return {
-        key: item.key,
-        label: item.label,
-        tier: item.tier,
-        desc: item.desc,
-        ourGroup: groupVal,
-        nationalRef: item.nationalRef,
-        modelCohort: item.modelCohort,
-        peerPrivate: item.peerPrivate,
-        delta: round1(groupVal - item.nationalRef),
-        color: SKILL_DEPTH_COLORS[item.key] ?? '#114b9e',
-      };
-    });
-  }, [scopedSchools, stage]);
-
-  const lotsAvg = useMemo(() => {
-    const rem = bloomData.find((d) => d.key === 'remember')?.ourGroup ?? 0;
-    const und = bloomData.find((d) => d.key === 'understand')?.ourGroup ?? 0;
-    return round1((rem + und) / 2);
-  }, [bloomData]);
-
-  const hotsAvg = useMemo(() => {
-    const hots = bloomData.filter((d) => d.tier === 'HOTS').map((d) => d.ourGroup);
-    return round1(avg(hots));
-  }, [bloomData]);
-
-  const avgVsRefDelta = useMemo(
-    () => round1(avg(bloomData.map((d) => d.delta))),
-    [bloomData]
+  const selectedSchools = useMemo(
+    () => selectedIds.map((id) => schools.find((s) => s.id === id)).filter(Boolean) as School[],
+    [selectedIds, schools]
   );
 
-  // Urban / Semi-Urban / Rural HOTS progression (Apply + Analyze + Evaluate + Create avg)
-  const urbanRuralHotsData = useMemo(() => {
-    const urban = schools.filter((s) => s.setting === 'Urban');
-    const semi = schools.filter((s) => s.setting === 'Semi-Urban');
-    const rural = schools.filter((s) => s.setting === 'Rural');
-    const hotsMean = (list: School[], st: StageKey) =>
-      round1(
-        avg(
-          list.map((s) => {
-            const g = s.coreCompetency[st];
-            return (g.apply + g.analyze + g.evaluate + g.create) / 4;
-          })
-        )
-      );
-    return (['grade3', 'grade6', 'grade9'] as StageKey[]).map((st) => ({
-      stage: st === 'grade3' ? 'Grade 3' : st === 'grade6' ? 'Grade 6' : 'Grade 9',
-      Urban: hotsMean(urban, st),
-      'Semi-Urban': hotsMean(semi, st),
-      Rural: hotsMean(rural, st),
-    }));
-  }, [schools]);
-
-  const zoneHeatmap = useMemo(() => {
-    const items = ALIGN_CORE_BENCHMARKS[stage];
-    return ZONES.map((z) => {
-      const zSchools = schools.filter((s) => s.zone === z);
-      const row: Record<string, number> = {};
-      items.forEach((item) => {
-        const k = item.key as keyof BloomStageScores;
-        row[item.key] = Math.round(avg(zSchools.map((s) => s.coreCompetency[stage][k])));
-      });
-      return { zone: z, values: row };
+  const toggleSchoolSelection = (id: string) => {
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 4) return [...prev.slice(1), id];
+      return [...prev, id];
     });
-  }, [schools, stage]);
+  };
 
-  const getHeatBg = (val: number, ref: number) => {
-    const diff = val - ref;
-    if (diff >= 14) return '#047857';
-    if (diff >= 7) return '#10b981';
-    if (diff >= 0) return '#6ee7b7';
-    if (diff >= -6) return '#fde68a';
-    return '#fca5a5';
+  const addSchool = (id: string) => {
+    setSelectedIds((prev) => {
+      if (prev.includes(id) || prev.length >= 4) return prev;
+      return [...prev, id];
+    });
+  };
+
+  const loadZoneToppers = () => {
+    const ids = ZONES.map((z) => {
+      const top = [...schools]
+        .filter((s) => s.zone === z)
+        .sort((a, b) => computeLotsHots(b.coreCompetency[stage]).hots - computeLotsHots(a.coreCompetency[stage]).hots)[0];
+      return top?.id;
+    }).filter(Boolean) as string[];
+    setSelectedIds(ids);
+  };
+
+  const loadTopVsBottom = () => {
+    const sorted = [...schools].sort(
+      (a, b) => computeLotsHots(b.coreCompetency[stage]).hots - computeLotsHots(a.coreCompetency[stage]).hots
+    );
+    setSelectedIds([sorted[0].id, sorted[1].id, sorted[sorted.length - 1].id].filter(Boolean));
+  };
+
+  const loadClosePeers = () => {
+    const sorted = [...schools].sort(
+      (a, b) => computeLotsHots(b.coreCompetency[stage]).hots - computeLotsHots(a.coreCompetency[stage]).hots
+    );
+    const mid = Math.floor(sorted.length / 2);
+    setSelectedIds(sorted.slice(mid - 1, mid + 2).map((s) => s.id));
+  };
+
+  // Grouped Bar Chart data: strictly comparing selected schools across all 6 Bloom's levels
+  const compareChartData = useMemo(() => {
+    return BLOOM_LEVELS.map((lvl) => {
+      const row: Record<string, string | number> = {
+        label: lvl.label,
+        tier: lvl.tier,
+      };
+      selectedSchools.forEach((s) => {
+        row[s.id] = s.coreCompetency[stage][lvl.key];
+      });
+      return row;
+    });
+  }, [selectedSchools, stage]);
+
+  // All-school sortable competency table
+  const tableRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = schools
+      .filter((s) => zoneFilter === 'All' || s.zone === zoneFilter)
+      .filter(
+        (s) =>
+          !q ||
+          s.name.toLowerCase().includes(q) ||
+          s.city.toLowerCase().includes(q) ||
+          s.stateName.toLowerCase().includes(q) ||
+          s.code.toLowerCase().includes(q)
+      )
+      .map((s) => {
+        const scores = s.coreCompetency[stage];
+        const { lots, hots, drop } = computeLotsHots(scores);
+        return { school: s, scores, lots, hots, drop };
+      });
+
+    list.sort((a, b) => {
+      const va = sortBy === 'hots' ? a.hots : sortBy === 'lots' ? a.lots : a.scores[sortBy];
+      const vb = sortBy === 'hots' ? b.hots : sortBy === 'lots' ? b.lots : b.scores[sortBy];
+      return sortAsc ? va - vb : vb - va;
+    });
+
+    return list;
+  }, [schools, stage, zoneFilter, searchQuery, sortBy, sortAsc]);
+
+  const addableSchools = useMemo(() => {
+    return schools
+      .filter((s) => !selectedIds.includes(s.id))
+      .sort(
+        (a, b) =>
+          computeLotsHots(b.coreCompetency[stage]).hots -
+          computeLotsHots(a.coreCompetency[stage]).hots
+      );
+  }, [schools, selectedIds, stage]);
+
+  // Strictly comparison-driven insights between the selected schools
+  const comparisonInsights = useMemo(() => {
+    if (selectedSchools.length < 2) {
+      return [
+        {
+          icon: <Users className="w-4 h-4 text-[#114b9e]" />,
+          tone: 'blue',
+          title: 'Select at least 2 schools to compare',
+          detail:
+            'Add schools from the selector above or click “Zone Toppers (4)” to generate direct Bloom’s competency comparisons.',
+        },
+      ];
+    }
+
+    const stats = selectedSchools.map((s) => {
+      const b = s.coreCompetency[stage];
+      const { lots, hots, drop } = computeLotsHots(b);
+      return { school: s, scores: b, lots, hots, drop };
+    });
+
+    const sortedHots = [...stats].sort((a, b) => b.hots - a.hots);
+    const leader = sortedHots[0];
+    const lowest = sortedHots[sortedHots.length - 1];
+    const hotsGap = round1(leader.hots - lowest.hots);
+
+    // Biggest single-level gap among selected schools
+    let widestLevel = { label: 'Apply', gap: 0, highCity: '', highVal: 0, lowCity: '', lowVal: 0 };
+    for (const lvl of BLOOM_LEVELS) {
+      const byLvl = [...stats].sort((a, b) => b.scores[lvl.key] - a.scores[lvl.key]);
+      const g = round1(byLvl[0].scores[lvl.key] - byLvl[byLvl.length - 1].scores[lvl.key]);
+      if (g > widestLevel.gap) {
+        widestLevel = {
+          label: lvl.label,
+          gap: g,
+          highCity: byLvl[0].school.city,
+          highVal: byLvl[0].scores[lvl.key],
+          lowCity: byLvl[byLvl.length - 1].school.city,
+          lowVal: byLvl[byLvl.length - 1].scores[lvl.key],
+        };
+      }
+    }
+
+    // Steepest LOTS -> HOTS drop
+    const steepestDrop = [...stats].sort((a, b) => b.drop - a.drop)[0];
+
+    // Most balanced (smallest LOTS -> HOTS drop)
+    const mostBalanced = [...stats].sort((a, b) => a.drop - b.drop)[0];
+
+    return [
+      {
+        icon: <TrendingUp className="w-4 h-4 text-emerald-700" />,
+        tone: 'emerald',
+        title: `Highest HOTS Leader: ${leader.school.city} (${leader.hots}%)`,
+        detail: `${leader.school.city} leads the selected group in Apply–Create mastery, ahead of ${lowest.school.city} (${lowest.hots}%) by ${hotsGap} percentage points.`,
+      },
+      {
+        icon: <Brain className="w-4 h-4 text-violet-700" />,
+        tone: 'violet',
+        title: `Widest Competency Gap: ${widestLevel.label} (${widestLevel.gap}%)`,
+        detail: `${widestLevel.highCity} (${widestLevel.highVal}%) outperforms ${widestLevel.lowCity} (${widestLevel.lowVal}%) most strongly on ${widestLevel.label} skills.`,
+      },
+      {
+        icon: <AlertTriangle className="w-4 h-4 text-amber-700" />,
+        tone: 'amber',
+        title: `Steepest LOTS → HOTS Drop: ${steepestDrop.school.city} (−${steepestDrop.drop}%)`,
+        detail: `Recall & Understanding (${steepestDrop.lots}%) are much stronger than Applied Reasoning (${steepestDrop.hots}%). Prioritize Evaluate & Create question practice here.`,
+      },
+      {
+        icon: <Sparkles className="w-4 h-4 text-[#114b9e]" />,
+        tone: 'blue',
+        title: `Peer Coaching Match: ${mostBalanced.school.city} → ${steepestDrop.school.city}`,
+        detail: `${mostBalanced.school.city} has the tightest LOTS → HOTS transition (−${mostBalanced.drop}% drop), making it the best mentor model for ${steepestDrop.school.city}.`,
+      },
+    ];
+  }, [selectedSchools, stage]);
+
+  const handleSort = (col: SortKey) => {
+    if (sortBy === col) setSortAsc(!sortAsc);
+    else {
+      setSortBy(col);
+      setSortAsc(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    const headers = [
+      'School Code',
+      'School Name',
+      'City',
+      'Zone',
+      'Stage',
+      'Remember %',
+      'Understand %',
+      'Apply %',
+      'Analyze %',
+      'Evaluate %',
+      'Create %',
+      'LOTS Avg %',
+      'HOTS Avg %',
+      'LOTS-HOTS Drop %',
+    ];
+    const rows = tableRows.map((r) => [
+      r.school.code,
+      `"${r.school.name}"`,
+      r.school.city,
+      r.school.zone,
+      STAGE_META[stage].short,
+      r.scores.remember,
+      r.scores.understand,
+      r.scores.apply,
+      r.scores.analyze,
+      r.scores.evaluate,
+      r.scores.create,
+      r.lots,
+      r.hots,
+      r.drop,
+    ]);
+    const csv = [headers.join(','), ...rows.map((x) => x.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `align-blooms-school-comparison-${stage}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
     <div className="space-y-4">
+      {/* Header + Stage Switcher */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
           <h1 className="text-[22px] font-bold text-[#114b9e] tracking-tight flex items-center gap-2">
             <Award className="w-6 h-6 text-[#f97316]" />
-            aLIGN Core Competency — Bloom’s Taxonomy
+            Core Competency — School Comparison
           </h1>
           <p className="text-[13px] text-slate-500 mt-0.5">
-            Mastery across all 6 Bloom’s levels: <b>Remember → Understand</b> (LOTS) and <b>Apply → Analyze → Evaluate → Create</b> (HOTS)
+            Compare up to 4 schools side-by-side across Bloom’s Taxonomy levels (<b>Remember → Create</b>)
           </p>
         </div>
 
-        <select
-          value={scope}
-          onChange={(e) => setScope(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#114b9e] shadow-xs max-w-[260px]"
-        >
-          <option value="All">Scope: All 160 Schools</option>
-          <optgroup label="Zones">
-            {ZONES.map((z) => (
-              <option key={z} value={z}>{z} Zone</option>
-            ))}
-          </optgroup>
-          <optgroup label="Top 25 Schools">
-            {[...schools]
-              .sort((a, b) => a.compositeRank - b.compositeRank)
-              .slice(0, 25)
-              .map((s) => (
-                <option key={s.id} value={s.id}>
-                  #{s.compositeRank} {s.city} ({s.zone})
-                </option>
-              ))}
-          </optgroup>
-        </select>
-      </div>
-
-      {/* Stage Switcher + LOTS vs HOTS KPI Strip */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="card-surface p-4 lg:col-span-6 flex flex-col justify-center">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
-            aLIGN Learning Stage
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {(['grade3', 'grade6', 'grade9'] as StageKey[]).map((st) => (
-              <button
-                key={st}
-                onClick={() => setStage(st)}
-                className={`rounded-xl px-3 py-2.5 text-left border transition-all ${
-                  stage === st
-                    ? 'bg-[#114b9e] text-white border-[#114b9e] shadow-sm'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                <div className="text-xs font-bold">{STAGE_META[st].label}</div>
-                <div className={`text-[10px] mt-0.5 line-clamp-1 ${stage === st ? 'text-blue-200' : 'text-slate-500'}`}>
-                  Remember → Create
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="card-surface p-4 lg:col-span-2 flex flex-col justify-center">
-          <div className="text-[10.5px] font-bold uppercase text-slate-500">vs. Ref. Avg</div>
-          <div className={`text-[24px] font-extrabold mt-0.5 ${avgVsRefDelta >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-            {avgVsRefDelta >= 0 ? '+' : ''}
-            {avgVsRefDelta}%
-          </div>
-          <div className="text-[10.5px] text-slate-400">Mean Bloom’s gap</div>
-        </div>
-
-        <div className="card-surface p-4 lg:col-span-2 flex flex-col justify-center">
-          <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase text-amber-700">
-            <BookOpen className="w-3.5 h-3.5" /> LOTS Avg
-          </div>
-          <div className="text-[24px] font-extrabold text-slate-900 mt-0.5">{lotsAvg}%</div>
-          <div className="text-[10px] text-slate-500">Remember · Understand</div>
-        </div>
-
-        <div className="card-surface p-4 lg:col-span-2 flex flex-col justify-center">
-          <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase text-violet-700">
-            <Brain className="w-3.5 h-3.5" /> HOTS Avg
-          </div>
-          <div className="text-[24px] font-extrabold text-slate-900 mt-0.5">{hotsAvg}%</div>
-          <div className="text-[10px] text-slate-500">Apply → Create</div>
-        </div>
-      </div>
-
-      {/* Main Bloom's Benchmark Chart */}
-      <div className="card-surface p-5">
-        <div className="mb-3">
-          <h2 className="text-[15.5px] font-bold text-[#114b9e]">
-            {STAGE_META[stage].label} — Bloom’s Taxonomy Mastery Ladder
-          </h2>
-          <p className="text-xs text-slate-500">
-            {scopeLabel} vs. Model Cohort Ref., Peer Private Avg &amp; National Ref. Avg across all 6 Bloom’s competency levels
-          </p>
-        </div>
-        <div className="h-[310px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={bloomData} margin={{ top: 10, right: 20, left: 0, bottom: 16 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-              <XAxis
-                dataKey="label"
-                tick={{ fontSize: 12, fill: '#1e293b', fontWeight: 700 }}
-              />
-              <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#64748b' }} unit="%" />
-              <Tooltip formatter={(val: number, name: string) => [`${val}%`, name]} />
-              <Legend wrapperStyle={{ fontSize: 12, paddingTop: 10 }} />
-              <Bar dataKey="ourGroup" name={scopeLabel} fill="#114b9e" radius={[5, 5, 0, 0]} />
-              <Bar dataKey="modelCohort" name="Model Cohort Ref." fill="#10b981" radius={[5, 5, 0, 0]} />
-              <Bar dataKey="peerPrivate" name="Peer Private Avg" fill="#6366f1" radius={[5, 5, 0, 0]} />
-              <Bar dataKey="nationalRef" name="National Ref. Avg" fill="#f97316" radius={[5, 5, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-
-        {/* Clean 6-level descriptor legend */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 mt-3 pt-3 border-t border-slate-100">
-          {bloomData.map((b) => (
-            <div key={b.key} className="rounded-lg bg-slate-50 border border-slate-100 px-2.5 py-2">
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: b.color }} />
-                  {b.label}
-                </span>
-                <span className={`text-[9px] font-bold px-1 py-0.5 rounded ${b.tier === 'HOTS' ? 'bg-violet-100 text-violet-700' : 'bg-amber-100 text-amber-700'}`}>
-                  {b.tier}
-                </span>
-              </div>
-              <div className="text-[10px] text-slate-500 mt-0.5">{b.desc}</div>
-            </div>
+        <div className="inline-flex bg-white border border-slate-200 rounded-xl p-1 shadow-xs self-start lg:self-auto">
+          {(['grade3', 'grade6', 'grade9'] as StageKey[]).map((st) => (
+            <button
+              key={st}
+              onClick={() => setStage(st)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                stage === st
+                  ? 'bg-[#114b9e] text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-blue-50 hover:text-[#114b9e]'
+              }`}
+            >
+              {STAGE_META[st].short}
+            </button>
           ))}
         </div>
       </div>
 
-      {/* Bottom row: Zone × Bloom's Heatmap + Location Tier HOTS Trend */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        <div className="card-surface p-5 xl:col-span-7">
-          <h2 className="text-[15px] font-bold text-[#114b9e]">
-            Zone × Bloom’s Level Heatmap ({STAGE_META[stage].label})
-          </h2>
-          <p className="text-xs text-slate-500 mb-3">
-            Mastery % and delta relative to National Ref. Avg across all 6 Bloom’s levels
-          </p>
-          <div className="overflow-x-auto rounded-lg border border-slate-200">
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="bg-[#dce8fb] text-[#114b9e]">
-                  <th className="py-2.5 px-3 text-left font-bold">Zone</th>
-                  {ALIGN_CORE_BENCHMARKS[stage].map((c) => (
-                    <th key={c.key} className="py-2 px-2 text-center font-bold leading-tight">
-                      {c.label}
-                      <div className="text-[9px] font-semibold text-blue-800/75 mt-0.5">
-                        {c.tier} · Ref {c.nationalRef}%
-                      </div>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {zoneHeatmap.map((row) => (
-                  <tr key={row.zone}>
-                    <td className="py-2.5 px-3 font-bold text-slate-800 whitespace-nowrap">
-                      <span
-                        className="inline-block w-2.5 h-2.5 rounded-full mr-2"
-                        style={{ backgroundColor: ZONE_COLORS[row.zone] }}
-                      />
-                      {row.zone}
-                    </td>
-                    {ALIGN_CORE_BENCHMARKS[stage].map((c) => {
-                      const val = row.values[c.key];
-                      const bg = getHeatBg(val, c.nationalRef);
-                      const darkText = val - c.nationalRef < 7;
-                      return (
-                        <td
-                          key={c.key}
-                          className="py-2.5 px-2 text-center font-extrabold border-l border-white/60"
-                          style={{
-                            backgroundColor: bg,
-                            color: darkText ? '#0f172a' : '#ffffff',
-                          }}
-                        >
-                          {val}%
-                          <div className={`text-[9px] font-semibold ${darkText ? 'text-slate-700' : 'text-emerald-50'}`}>
-                            {val - c.nationalRef >= 0 ? '+' : ''}
-                            {val - c.nationalRef}
-                          </div>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="flex items-center gap-3 mt-3 text-[10.5px] text-slate-500 flex-wrap">
-            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-xs bg-[#047857]" /> +14% or higher</span>
-            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-xs bg-[#10b981]" /> +7% to +13%</span>
-            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-xs bg-[#6ee7b7]" /> 0% to +6%</span>
-            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-xs bg-[#fde68a]" /> −6% to −1%</span>
-            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-xs bg-[#fca5a5]" /> Below −6%</span>
-          </div>
-        </div>
+      {/* Selected Schools Bar + Quick Presets */}
+      <div className="card-surface p-3.5 space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedSchools.map((s, idx) => (
+            <div
+              key={s.id}
+              className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 pl-2.5 pr-1.5 py-1.5"
+            >
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: COMPARE_COLORS[idx % COMPARE_COLORS.length] }}
+              />
+              <span className="text-xs font-bold text-slate-800 truncate max-w-[160px]">
+                {s.city}
+              </span>
+              <span className="text-[10px] font-semibold text-slate-400">{s.zone}</span>
+              <button
+                onClick={() => toggleSchoolSelection(s.id)}
+                className="p-0.5 rounded hover:bg-slate-200 text-slate-400 hover:text-slate-700"
+                aria-label={`Remove ${s.city}`}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
 
-        <div className="card-surface p-5 xl:col-span-5 flex flex-col">
-          <h2 className="text-[15px] font-bold text-[#114b9e]">
-            Bloom’s HOTS Progression by Location Tier
-          </h2>
-          <p className="text-xs text-slate-500 mb-3">
-            Average <b>Apply–Create (HOTS)</b> mastery across Grades 3 → 6 → 9
-          </p>
-          <div className="h-[240px] min-h-[240px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={urbanRuralHotsData} margin={{ top: 8, right: 12, left: -12, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis dataKey="stage" tick={{ fontSize: 11, fill: '#334155', fontWeight: 600 }} />
-                <YAxis domain={[0, 100]} tick={{ fontSize: 10.5, fill: '#64748b' }} unit="%" />
-                <Tooltip formatter={(val: number, name: string) => [`${val}%`, name]} />
-                <Legend wrapperStyle={{ fontSize: 11.5 }} />
-                <Bar dataKey="Urban" fill="#1d4ed8" radius={[5, 5, 0, 0]} />
-                <Bar dataKey="Semi-Urban" fill="#8b5cf6" radius={[5, 5, 0, 0]} />
-                <Bar dataKey="Rural" fill="#f97316" radius={[5, 5, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="mt-3 p-2.5 rounded-lg bg-blue-50/70 border border-blue-100 text-[11px] text-slate-700 flex items-start gap-2">
-            <Info className="w-4 h-4 text-[#114b9e] shrink-0 mt-0.5" />
-            <span>
-              Notice the typical ladder drop from <b>Remember/Understand (LOTS)</b> down to <b>Evaluate/Create (HOTS)</b> — prioritizing higher-order question practice closes this gap fastest.
-            </span>
+          {selectedSchools.length < 4 && (
+            <div className="flex items-center gap-1.5">
+              <Plus className="w-4 h-4 text-[#114b9e] shrink-0" />
+              <select
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) addSchool(e.target.value);
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-dashed border-[#114b9e] bg-blue-50/40 text-xs font-semibold text-[#114b9e] focus:outline-none max-w-[230px]"
+              >
+                <option value="">Add school ({selectedSchools.length}/4)...</option>
+                {addableSchools.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.city} · {s.zone} (HOTS {computeLotsHots(s.coreCompetency[stage]).hots}%)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5 flex-wrap ml-auto">
+            <button
+              onClick={loadZoneToppers}
+              className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#114b9e] text-[11px] font-bold transition-colors"
+            >
+              Zone Toppers (4)
+            </button>
+            <button
+              onClick={loadTopVsBottom}
+              className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-bold transition-colors"
+            >
+              Top 2 vs Lowest
+            </button>
+            <button
+              onClick={loadClosePeers}
+              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition-colors"
+            >
+              Peer Group (3)
+            </button>
           </div>
         </div>
       </div>
 
-      {/* Dynamic Bloom's Taxonomy Insights */}
-      <InsightsPanel
-        title={`Bloom’s Competency Insights (${STAGE_META[stage].label})`}
-        subtitle="Pinpoints the steepest LOTS→HOTS cliff, leading zone, location equity gap, and reference check"
-        insights={buildCompetencyInsights(scopedSchools, stage)}
+      {/* Focused Switch Tabs */}
+      <ViewTabs<CompTab>
+        activeTab={activeTab}
+        onChange={setActiveTab}
+        tabs={[
+          { id: 'compare', label: 'Compare Chart', badge: selectedSchools.length },
+          { id: 'table', label: 'All Schools Table', badge: tableRows.length },
+          { id: 'insights', label: 'Comparison Insights' },
+        ]}
       />
+
+      {/* ================================================================
+          TAB 1: DIRECT SCHOOL-TO-SCHOOL BLOOM'S COMPARISON CHART
+          ================================================================ */}
+      {activeTab === 'compare' && (
+        <div className="space-y-4">
+          {selectedSchools.length === 0 ? (
+            <div className="card-surface p-10 text-center">
+              <Award className="w-9 h-9 text-slate-300 mx-auto mb-2" />
+              <div className="text-sm font-bold text-slate-700">No schools selected</div>
+              <p className="text-xs text-slate-500 mt-1 mb-4">
+                Pick schools from the bar above or click below to compare 4 zone leaders.
+              </p>
+              <button
+                onClick={loadZoneToppers}
+                className="px-4 py-2 rounded-lg bg-[#114b9e] text-white text-xs font-bold hover:bg-[#0c3b80]"
+              >
+                Load Zone Toppers (4)
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="card-surface p-5">
+                <div className="mb-3">
+                  <h2 className="text-[15.5px] font-bold text-[#114b9e]">
+                    {STAGE_META[stage].label} — School Competency Comparison
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Direct side-by-side mastery (%) across all 6 Bloom’s Taxonomy competency levels
+                  </p>
+                </div>
+
+                <div className="h-[300px] min-h-[300px] w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={compareChartData} margin={{ top: 10, right: 16, left: -8, bottom: 10 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis
+                        dataKey="label"
+                        tick={{ fontSize: 12, fill: '#1e293b', fontWeight: 700 }}
+                      />
+                      <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#64748b' }} unit="%" />
+                      <Tooltip formatter={(val: number, name: string) => [`${val}%`, name]} />
+                      <Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
+                      {selectedSchools.map((s, idx) => (
+                        <Bar
+                          key={s.id}
+                          dataKey={s.id}
+                          name={`${s.city} (${s.zone})`}
+                          fill={COMPARE_COLORS[idx % COMPARE_COLORS.length]}
+                          radius={[5, 5, 0, 0]}
+                        />
+                      ))}
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                {/* Compact Bloom's Tier Legend */}
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 mt-3 pt-3 border-t border-slate-100">
+                  {BLOOM_LEVELS.map((b) => (
+                    <div key={b.key} className="rounded-lg bg-slate-50 border border-slate-100 px-2.5 py-1.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: SKILL_DEPTH_COLORS[b.key] }}
+                          />
+                          {b.label}
+                        </span>
+                        <span
+                          className={`text-[9px] font-bold px-1 py-0.5 rounded ${
+                            b.tier === 'HOTS'
+                              ? 'bg-violet-100 text-violet-700'
+                              : 'bg-amber-100 text-amber-700'
+                          }`}
+                        >
+                          {b.tier}
+                        </span>
+                      </div>
+                      <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">{b.desc}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Per-School LOTS vs HOTS Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                {selectedSchools.map((s, idx) => {
+                  const { lots, hots, drop } = computeLotsHots(s.coreCompetency[stage]);
+                  const accent = COMPARE_COLORS[idx % COMPARE_COLORS.length];
+                  return (
+                    <div
+                      key={s.id}
+                      className="card-surface p-4 border-t-4"
+                      style={{ borderTopColor: accent }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="font-bold text-sm text-slate-900 truncate">{s.city}</div>
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[9.5px] font-bold text-white shrink-0"
+                          style={{ backgroundColor: ZONE_COLORS[s.zone] }}
+                        >
+                          {s.zone}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 mt-3 text-center">
+                        <div className="rounded-lg bg-amber-50/70 py-2 px-1">
+                          <div className="text-[9.5px] font-bold text-amber-700 uppercase">LOTS</div>
+                          <div className="text-[15px] font-extrabold text-slate-900">{lots}%</div>
+                        </div>
+                        <div className="rounded-lg bg-violet-50/70 py-2 px-1">
+                          <div className="text-[9.5px] font-bold text-violet-700 uppercase">HOTS</div>
+                          <div className="text-[15px] font-extrabold text-slate-900">{hots}%</div>
+                        </div>
+                        <div className="rounded-lg bg-slate-50 py-2 px-1">
+                          <div className="text-[9.5px] font-bold text-slate-500 uppercase">Drop</div>
+                          <div className="text-[15px] font-extrabold text-rose-600">−{drop}%</div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ================================================================
+          TAB 2: ALL-SCHOOLS BLOOM'S COMPETENCY TABLE (CLICK TO COMPARE)
+          ================================================================ */}
+      {activeTab === 'table' && (
+        <div className="card-surface p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div>
+              <h2 className="text-[15px] font-bold text-[#114b9e]">
+                {STAGE_META[stage].label} — All Schools Competency Matrix
+              </h2>
+              <p className="text-xs text-slate-500">
+                Tick up to 4 schools to compare directly in the chart
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search city or code..."
+                  className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:border-[#114b9e] focus:outline-none w-[170px]"
+                />
+              </div>
+
+              <select
+                value={zoneFilter}
+                onChange={(e) => setZoneFilter(e.target.value as Zone | 'All')}
+                className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 bg-white font-semibold text-slate-700"
+              >
+                <option value="All">All Zones</option>
+                {ZONES.map((z) => (
+                  <option key={z} value={z}>{z} Zone</option>
+                ))}
+              </select>
+
+              <button
+                onClick={handleExportCsv}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+              >
+                <Download className="w-3.5 h-3.5" /> CSV
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-auto max-h-[470px] rounded-lg border border-slate-200">
+            <table className="w-full text-left border-collapse text-xs min-w-[760px]">
+              <thead className="sticky top-0 bg-[#dce8fb] text-[#114b9e] z-10">
+                <tr>
+                  <th className="py-2.5 px-2 w-10 text-center">Pick</th>
+                  <th className="py-2.5 px-3 font-bold">School</th>
+                  <th className="py-2.5 px-2 font-bold">Zone</th>
+                  {BLOOM_LEVELS.map((lvl) => (
+                    <th
+                      key={lvl.key}
+                      onClick={() => handleSort(lvl.key)}
+                      className="py-2.5 px-2 font-bold text-center cursor-pointer hover:underline whitespace-nowrap"
+                    >
+                      {lvl.label} {sortBy === lvl.key ? (sortAsc ? '↑' : '↓') : ''}
+                    </th>
+                  ))}
+                  <th
+                    onClick={() => handleSort('lots')}
+                    className="py-2.5 px-2 font-bold text-center cursor-pointer hover:underline whitespace-nowrap"
+                  >
+                    LOTS {sortBy === 'lots' ? (sortAsc ? '↑' : '↓') : ''}
+                  </th>
+                  <th
+                    onClick={() => handleSort('hots')}
+                    className="py-2.5 px-2 font-bold text-center cursor-pointer hover:underline whitespace-nowrap"
+                  >
+                    HOTS {sortBy === 'hots' ? (sortAsc ? '↑' : '↓') : ''}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {tableRows.slice(0, 60).map((row) => {
+                  const checked = selectedIds.includes(row.school.id);
+                  return (
+                    <tr
+                      key={row.school.id}
+                      onClick={() => toggleSchoolSelection(row.school.id)}
+                      className={`cursor-pointer transition-colors ${
+                        checked ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <td className="py-2 px-2 text-center">
+                        {checked ? (
+                          <CheckSquare className="w-4 h-4 text-[#114b9e] mx-auto" />
+                        ) : (
+                          <Square className="w-4 h-4 text-slate-300 mx-auto" />
+                        )}
+                      </td>
+                      <td className="py-2 px-3">
+                        <div className="font-bold text-slate-800">{row.school.city}</div>
+                        <div className="text-[10px] text-slate-500">{row.school.stateName} · {row.school.board}</div>
+                      </td>
+                      <td className="py-2 px-2">
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[10px] font-bold text-white"
+                          style={{ backgroundColor: ZONE_COLORS[row.school.zone] }}
+                        >
+                          {row.school.zone}
+                        </span>
+                      </td>
+                      {BLOOM_LEVELS.map((lvl) => {
+                        const v = row.scores[lvl.key];
+                        return (
+                          <td key={lvl.key} className="py-2 px-1.5 text-center">
+                            <span
+                              className="inline-block min-w-[40px] px-1.5 py-0.5 rounded-md font-bold text-[11px]"
+                              style={getScoreBadgeStyle(v)}
+                            >
+                              {v}%
+                            </span>
+                          </td>
+                        );
+                      })}
+                      <td className="py-2 px-2 text-center font-bold text-amber-700">{row.lots}%</td>
+                      <td className="py-2 px-2 text-center font-extrabold text-violet-700">{row.hots}%</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {tableRows.length > 60 && (
+            <div className="text-[11px] text-slate-500">
+              Showing 60 of {tableRows.length} schools (use search, Zone filter, or CSV export for all 160).
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================================================================
+          TAB 3: DIRECT SCHOOL COMPARISON INSIGHTS
+          ================================================================ */}
+      {activeTab === 'insights' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {comparisonInsights.map((ins, i) => (
+            <div key={i} className="card-surface p-4 flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0">
+                {ins.icon}
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-900">{ins.title}</div>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">{ins.detail}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

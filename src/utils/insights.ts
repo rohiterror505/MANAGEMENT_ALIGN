@@ -1,6 +1,5 @@
-import { BloomStageScores, School, Zone } from '../types/school';
+import { BloomStageScores, School } from '../types/school';
 import { ALIGN_CORE_BENCHMARKS } from '../data/benchmarks';
-import { GROUP_AVG_ACADEMIC, GROUP_AVG_CO_CURRICULAR } from '../data/schoolsData';
 import { avg, round1, ZONES } from './analytics';
 
 export type InsightTone = 'positive' | 'warning' | 'critical' | 'info' | 'strategy';
@@ -15,7 +14,12 @@ export interface InsightItem {
   action: string;
 }
 
-export function buildOverviewInsights(schools: School[]): InsightItem[] {
+export function buildOverviewInsights(
+  schools: School[],
+  scopeLabel = 'Selected Scope',
+  groupAvgAcademic = 65,
+  groupAvgCoCurricular = 65
+): InsightItem[] {
   if (!schools.length) return [];
 
   // 1. Zone gap
@@ -56,8 +60,8 @@ export function buildOverviewInsights(schools: School[]): InsightItem[] {
   // 5. Near-Leader Quick Wins
   const nearLeaders = schools.filter((s) => {
     if (s.quadrant === 'Leaders') return false;
-    const acadGap = Math.max(0, GROUP_AVG_ACADEMIC - s.academicScore);
-    const coGap = Math.max(0, GROUP_AVG_CO_CURRICULAR - s.coCurricularScore);
+    const acadGap = Math.max(0, groupAvgAcademic - s.academicScore);
+    const coGap = Math.max(0, groupAvgCoCurricular - s.coCurricularScore);
     return acadGap <= 5 && coGap <= 5;
   });
 
@@ -70,8 +74,8 @@ export function buildOverviewInsights(schools: School[]): InsightItem[] {
       id: 'ov-zone-gap',
       tone: zoneSpread > 8 ? 'warning' : 'info',
       tag: 'Regional Equity',
-      title: `${topZone.zone} Zone leads ${lowZone.zone} Zone by ${zoneSpread}% composite`,
-      detail: `${topZone.zone} averages ${topZone.composite}% across ${topZone.count} campuses versus ${lowZone.composite}% in ${lowZone.zone} (${lowZone.count} campuses).`,
+      title: `${topZone.zone} Zone leads ${lowZone.zone} Zone by ${zoneSpread}% (${scopeLabel})`,
+      detail: `${topZone.zone} averages ${topZone.composite}% composite across ${topZone.count} campuses versus ${lowZone.composite}% composite in ${lowZone.zone} (${lowZone.count} campuses).`,
       metric: `+${zoneSpread}%`,
       action: `Pair ${topZone.zone} flagship mentors with ${lowZone.zone} regional leads for quarterly peer reviews.`,
     },
@@ -220,7 +224,12 @@ export function buildMapInsights(
   return items;
 }
 
-export function buildMatrixInsights(schools: School[]): InsightItem[] {
+export function buildMatrixInsights(
+  schools: School[],
+  scopeLabel = 'Selected Scope',
+  groupAvgAcademic = 65,
+  groupAvgCoCurricular = 65
+): InsightItem[] {
   if (!schools.length) return [];
 
   const specialists = schools.filter((s) => s.quadrant === 'Academic Specialists');
@@ -249,7 +258,7 @@ export function buildMatrixInsights(schools: School[]): InsightItem[] {
   // Near-leader movers
   const nearUpgrade = schools.filter((s) => {
     if (s.quadrant === 'Leaders') return false;
-    return GROUP_AVG_ACADEMIC - s.academicScore <= 4 && GROUP_AVG_CO_CURRICULAR - s.coCurricularScore <= 4;
+    return groupAvgAcademic - s.academicScore <= 4 && groupAvgCoCurricular - s.coCurricularScore <= 4;
   });
 
   // Quadrant climbers (improved from prev cycle)
@@ -262,7 +271,7 @@ export function buildMatrixInsights(schools: School[]): InsightItem[] {
       id: 'mx-balance',
       tone: 'info',
       tag: 'Portfolio Balance',
-      title: `${leaders.length} Leaders vs. ${specialists.length + visionaries.length} one-sided campuses`,
+      title: `${leaders.length} Leaders vs. ${specialists.length + visionaries.length} one-sided (${scopeLabel})`,
       detail: `${specialists.length} Academic Specialists need holistic depth; ${visionaries.length} Visionaries need academic rigor; ${priority.length} require dual turnaround.`,
       metric: `${Math.round((leaders.length / schools.length) * 100)}%`,
       action: 'Avoid one-size-fits-all plans—run separate playbooks for Specialists, Visionaries, and Priority Watch.',

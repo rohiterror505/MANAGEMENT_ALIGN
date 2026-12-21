@@ -1,9 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Menu } from 'lucide-react';
-import { SCHOOLS, SCHOOL_BY_ID } from './data/schoolsData';
-import { ActiveView, School, Zone } from './types/school';
+import { SCHOOLS } from './data/schoolsData';
+import { getCommonSubjectsForGrade } from './data/benchmarks';
+import { ActiveView, GradeKey, School, Zone } from './types/school';
+import { AcademicScope, computeScopedSchools } from './utils/academicScope';
 import { Sidebar } from './components/Sidebar';
 import { AlignLogo } from './components/AlignLogo';
+import { ScientificScopeBar } from './components/ScientificScopeBar';
 import { ExecutiveOverview } from './components/ExecutiveOverview';
 import { IndiaMapExplorer } from './components/IndiaMapExplorer';
 import { BalanceMatrixView } from './components/BalanceMatrixView';
@@ -16,13 +19,56 @@ export function App() {
   const [activeView, setActiveView] = useState<ActiveView>('overview');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [mapInitialZone, setMapInitialZone] = useState<Zone | 'All'>('All');
   const [pinnedIds, setPinnedIds] = useState<string[]>([]);
 
-  const pinnedSchools = useMemo(
-    () => pinnedIds.map((id) => SCHOOL_BY_ID[id]).filter(Boolean) as School[],
-    [pinnedIds]
+  // Global Scientific Academic Scope — shared across ALL views so NO metric is an arbitrary cumulative avg!
+  const [scope, setScope] = useState<AcademicScope>(() => ({
+    grade: 'Class 10',
+    subjects: getCommonSubjectsForGrade('Class 10'),
+    zone: 'All',
+  }));
+
+  const scopedResult = useMemo(() => computeScopedSchools(SCHOOLS, scope), [scope]);
+
+  const totalAssessedEntries = useMemo(
+    () => scopedResult.filteredScoped.reduce((sum, s) => sum + s.scopedAssessed, 0),
+    [scopedResult.filteredScoped]
   );
+
+  const pinnedSchools = useMemo(() => {
+    const byId = new Map(scopedResult.allScoped.map((s) => [s.id, s]));
+    return pinnedIds.map((id) => byId.get(id)).filter(Boolean) as School[];
+  }, [pinnedIds, scopedResult.allScoped]);
+
+  const handleChangeGrade = (grade: GradeKey) => {
+    setScope((prev) => ({
+      ...prev,
+      grade,
+      subjects: getCommonSubjectsForGrade(grade),
+    }));
+  };
+
+  const handleToggleSubject = (subject: string) => {
+    setScope((prev) => {
+      const exists = prev.subjects.includes(subject);
+      if (exists) {
+        if (prev.subjects.length === 1) return prev; // Keep at least 1 common subject selected
+        return { ...prev, subjects: prev.subjects.filter((s) => s !== subject) };
+      }
+      return { ...prev, subjects: [...prev.subjects, subject] };
+    });
+  };
+
+  const handleSelectAllCommon = () => {
+    setScope((prev) => ({
+      ...prev,
+      subjects: getCommonSubjectsForGrade(prev.grade),
+    }));
+  };
+
+  const handleChangeZone = (zone: Zone | 'All') => {
+    setScope((prev) => ({ ...prev, zone }));
+  };
 
   const handleTogglePin = (id: string) => {
     setPinnedIds((prev) => {
@@ -40,13 +86,16 @@ export function App() {
   };
 
   const handleNavigate = (view: ActiveView, zone?: Zone | 'All') => {
-    if (view === 'map' && zone) {
-      setMapInitialZone(zone);
+    if (zone) {
+      setScope((prev) => ({ ...prev, zone }));
     }
     setActiveView(view);
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  // Show global Grade/Subject/Zone bar on every academic comparison view
+  const showGlobalScopeBar = activeView !== 'competency';
 
   return (
     <div className="min-h-screen bg-[#f4f7fb] text-slate-900 flex">
@@ -87,7 +136,7 @@ export function App() {
         }`}
       >
         {/* Mobile Top Bar */}
-        <header className="lg:hidden sticky top-0 z-30 h-14 bg-[#114b9e] text-white px-4 flex items-center justify-between shadow-sm">
+        <header className="lg:hidden sticky top-0 z-40 h-14 bg-[#114b9e] text-white px-4 flex items-center justify-between shadow-sm">
           <button
             onClick={() => setMobileMenuOpen(true)}
             className="p-1.5 rounded-lg hover:bg-white/10"
@@ -98,8 +147,21 @@ export function App() {
           <div className="bg-white rounded-md px-2 py-1 flex items-center shadow-sm">
             <AlignLogo className="h-[22px]" />
           </div>
-          <span className="text-[11px] font-semibold text-blue-100">160 Schools</span>
+          <span className="text-[10.5px] font-semibold text-blue-100">{scope.grade}</span>
         </header>
+
+        {/* Global Scientific Scope Filter Bar (Grade + Common Subjects + Zone) */}
+        {showGlobalScopeBar && (
+          <ScientificScopeBar
+            scope={scope}
+            onChangeGrade={handleChangeGrade}
+            onToggleSubject={handleToggleSubject}
+            onSelectAllCommon={handleSelectAllCommon}
+            onChangeZone={handleChangeZone}
+            activeSchoolCount={scopedResult.filteredScoped.length}
+            assessedCount={totalAssessedEntries}
+          />
+        )}
 
         {/* Active View Body */}
         <main
@@ -109,7 +171,12 @@ export function App() {
         >
           {activeView === 'overview' && (
             <ExecutiveOverview
-              schools={SCHOOLS}
+              schools={scopedResult.allScoped}
+              scopedSchools={scopedResult.filteredScoped}
+              scopeLabel={scopedResult.scopeLabel}
+              groupAvgAcademic={scopedResult.groupAvgAcademic}
+              groupAvgCoCurricular={scopedResult.groupAvgCoCurricular}
+              selectedZone={scope.zone}
               pinnedIds={pinnedIds}
               onTogglePin={handleTogglePin}
               onNavigate={handleNavigate}
@@ -118,9 +185,10 @@ export function App() {
 
           {activeView === 'map' && (
             <IndiaMapExplorer
-              key={mapInitialZone}
-              schools={SCHOOLS}
-              initialZone={mapInitialZone}
+              schools={scopedResult.allScoped}
+              initialZone={scope.zone}
+              onChangeZone={handleChangeZone}
+              scopeLabel={scopedResult.scopeLabel}
               pinnedIds={pinnedIds}
               onTogglePin={handleTogglePin}
               onOpenCompare={() => handleNavigate('compare')}
@@ -129,7 +197,10 @@ export function App() {
 
           {activeView === 'matrix' && (
             <BalanceMatrixView
-              schools={SCHOOLS}
+              schools={scopedResult.filteredScoped}
+              scopeLabel={scopedResult.scopeLabel}
+              groupAvgAcademic={scopedResult.groupAvgAcademic}
+              groupAvgCoCurricular={scopedResult.groupAvgCoCurricular}
               pinnedIds={pinnedIds}
               onTogglePin={handleTogglePin}
             />
@@ -137,7 +208,14 @@ export function App() {
 
           {activeView === 'threshold' && (
             <ThresholdGrowthView
-              schools={SCHOOLS}
+              rawSchools={SCHOOLS}
+              scopedSchools={scopedResult.filteredScoped}
+              globalGrade={scope.grade}
+              globalSubjects={scope.subjects}
+              zoneFilter={scope.zone}
+              onChangeGrade={handleChangeGrade}
+              onToggleSubject={handleToggleSubject}
+              onSelectAllCommon={handleSelectAllCommon}
               pinnedIds={pinnedIds}
               onTogglePin={handleTogglePin}
             />
@@ -147,7 +225,8 @@ export function App() {
 
           {activeView === 'compare' && (
             <CompareView
-              schools={SCHOOLS}
+              schools={scopedResult.allScoped}
+              scopeLabel={scopedResult.scopeLabel}
               pinnedIds={pinnedIds}
               onSetPinnedIds={setPinnedIds}
               onRemovePin={(id) => setPinnedIds((p) => p.filter((x) => x !== id))}
@@ -158,7 +237,7 @@ export function App() {
 
         {/* Clean Footer */}
         <footer className="mt-auto px-4 sm:px-6 py-3 border-t border-slate-200/80 bg-white/70 flex flex-col sm:flex-row items-center justify-between gap-1 text-center sm:text-left text-[11px] text-slate-500">
-          <span>© sanskrit-e-solutions · aLIGN Management Suite (160-school executive analytics)</span>
+          <span>© sanskrit-e-solutions · aLIGN Management Suite (Scientifically scoped to {scopedResult.scopeLabel})</span>
           <span>Live Data-Driven Insights</span>
         </footer>
       </div>
