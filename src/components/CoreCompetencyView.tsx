@@ -177,7 +177,7 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
             aLIGN Learning Stage
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             {(['grade3', 'grade6', 'grade9'] as StageKey[]).map((st) => (
               <button
                 key={st}

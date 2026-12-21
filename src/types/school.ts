@@ -52,6 +52,25 @@ export interface MarksBand {
   excellent: number; // 81-100%
 }
 
+export type GradeKey =
+  | 'Class 6'
+  | 'Class 7'
+  | 'Class 8'
+  | 'Class 9'
+  | 'Class 10'
+  | 'Class 11'
+  | 'Class 12';
+
+export interface SubjectBandStats {
+  assessed: number;
+  below40Count: number;
+  above40Count: number; // 41-100%
+  band41_60Count: number;
+  band61_80Count: number;
+  band81_100Count: number;
+  avgScore: number;
+}
+
 export interface School {
   id: string;
   code: string;
@@ -85,12 +104,14 @@ export interface School {
   higherOrderPct: number; // Bloom's HOTS % (apply+analyze+evaluate+create)/total
   totalQuestions: number;
   marksBands: MarksBand;
+  subjectStats: Record<GradeKey, Record<string, SubjectBandStats>>;
 }
 
 export type ActiveView =
   | 'overview'
   | 'map'
   | 'matrix'
+  | 'subjects'
   | 'threshold'
   | 'competency'
   | 'compare';

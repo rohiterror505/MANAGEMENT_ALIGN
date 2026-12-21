@@ -145,7 +145,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="inline-flex bg-white border border-slate-200 rounded-lg p-1 shadow-xs">
+          <div className="inline-flex flex-wrap bg-white border border-slate-200 rounded-lg p-1 shadow-xs">
             {(['All', 'North', 'East', 'South', 'West'] as const).map((z) => (
               <button
                 key={z}
@@ -550,7 +550,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search city, state, code..."
-                  className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:border-[#114b9e] focus:outline-none w-[190px]"
+                  className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:border-[#114b9e] focus:outline-none w-full sm:w-[190px]"
                 />
               </div>
               <button

@@ -1,10 +1,13 @@
 import {
   Board,
+  GradeKey,
   QuadrantKey,
   School,
   SettingType,
+  SubjectBandStats,
   Zone,
 } from '../types/school';
+import { getCommonSubjectsForGrade, GRADE_KEYS } from './benchmarks';
 
 // Deterministic PRNG (Mulberry32) so rankings, maps, and charts are 100% consistent
 function createRng(seed: number) {
@@ -219,6 +222,54 @@ function buildSchools(): School[] {
 
       const campusHead = `${HEAD_FIRST[(idx * 7) % HEAD_FIRST.length]} ${HEAD_LAST[(idx * 11) % HEAD_LAST.length]}`;
 
+      // Per-class, per-common-subject student counts for fair apples-to-apples <40% vs 41-100% scale
+      const subjectStats = {} as Record<GradeKey, Record<string, SubjectBandStats>>;
+      const subjectDifficultyBias: Record<string, number> = {
+        Mathematics: -4.5,
+        Physics: -5.2,
+        Chemistry: -2.8,
+        Science: -1.4,
+        Accountancy: -1.8,
+        Economics: 0.5,
+        'Social Studies': 1.5,
+        Hindi: 2.2,
+        English: 3.1,
+      };
+      for (const grade of GRADE_KEYS) {
+        const gradeIndex = GRADE_KEYS.indexOf(grade);
+        const gradeStudents = Math.max(
+          32,
+          Math.round((studentsCount / 11.5) * (gradeIndex >= 5 ? 0.82 : 1.04) * (0.9 + rng() * 0.2))
+        );
+        const gradeBias = gradeIndex === 4 ? 1.8 : gradeIndex === 5 ? -2.6 : gradeIndex === 6 ? 1.2 : 0;
+        const subjects = getCommonSubjectsForGrade(grade);
+        subjectStats[grade] = {};
+        for (const subj of subjects) {
+          const sBias = subjectDifficultyBias[subj] ?? 0;
+          const avgScore = r1(clamp(academicScore + gradeBias + sBias + (rng() - 0.5) * 8, 26, 95));
+          const below40Pct = clamp(32 - (avgScore - 42) * 0.62 + (rng() - 0.5) * 6, 1.5, 48);
+          const below40Count = Math.min(
+            gradeStudents - 1,
+            Math.max(1, Math.round((gradeStudents * below40Pct) / 100))
+          );
+          const above40Count = gradeStudents - below40Count;
+          const exShare = clamp((avgScore - 44) * 0.011 + (rng() - 0.5) * 0.08, 0.08, 0.62);
+          const goodShare = clamp(0.38 + (rng() - 0.5) * 0.12, 0.2, 0.52);
+          const band81_100Count = Math.round(above40Count * exShare);
+          const band61_80Count = Math.round(above40Count * Math.min(goodShare, 1 - exShare - 0.08));
+          const band41_60Count = Math.max(0, above40Count - band81_100Count - band61_80Count);
+          subjectStats[grade][subj] = {
+            assessed: gradeStudents,
+            below40Count,
+            above40Count,
+            band41_60Count,
+            band61_80Count,
+            band81_100Count,
+            avgScore,
+          };
+        }
+      }
+
       rawSchools.push({
         id: `school-${idx}`,
         code,
@@ -247,6 +298,7 @@ function buildSchools(): School[] {
         higherOrderPct,
         totalQuestions,
         marksBands: { needImprovement: ni, average, good, excellent },
+        subjectStats,
       });
       idx++;
     }

@@ -315,7 +315,7 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
                   Click any band below to filter the ranked chart
                 </p>
               </div>
-              <div className="inline-flex bg-slate-100 border border-slate-200 rounded-lg p-1 shrink-0">
+              <div className="inline-flex flex-wrap bg-slate-100 border border-slate-200 rounded-lg p-1 shrink-0">
                 {(
                   [
                     { id: 'academicScore', label: 'Academic Avg' },
@@ -488,7 +488,7 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
                     Clear Band Filter
                   </button>
                 )}
-                <div className="inline-flex bg-slate-100 border border-slate-200 rounded-lg p-1">
+                <div className="inline-flex flex-wrap bg-slate-100 border border-slate-200 rounded-lg p-1">
                   {(
                     [
                       { id: 'atrisk', label: 'Below 40% + Borderline' },

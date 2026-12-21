@@ -19,7 +19,7 @@ export const CompareTray: React.FC<CompareTrayProps> = ({
   if (pinnedSchools.length === 0) return null;
 
   return (
-    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 max-w-[95vw]">
+    <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-20px)] sm:w-auto max-w-[95vw]">
       <div className="bg-[#0c3b80] text-white rounded-2xl shadow-2xl border border-white/15 px-4 py-2.5 flex items-center gap-3 flex-wrap">
         <div className="flex items-center gap-2 pr-2 border-r border-white/15">
           <GitCompareArrows className="w-4 h-4 text-amber-300" />

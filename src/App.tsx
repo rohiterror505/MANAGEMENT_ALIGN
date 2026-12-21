@@ -7,6 +7,7 @@ import { AlignLogo } from './components/AlignLogo';
 import { ExecutiveOverview } from './components/ExecutiveOverview';
 import { IndiaMapExplorer } from './components/IndiaMapExplorer';
 import { BalanceMatrixView } from './components/BalanceMatrixView';
+import { CommonSubjectScaleView } from './components/CommonSubjectScaleView';
 import { ThresholdGrowthView } from './components/ThresholdGrowthView';
 import { CoreCompetencyView } from './components/CoreCompetencyView';
 import { CompareView } from './components/CompareView';
@@ -135,6 +136,14 @@ export function App() {
             />
           )}
 
+          {activeView === 'subjects' && (
+            <CommonSubjectScaleView
+              schools={SCHOOLS}
+              pinnedIds={pinnedIds}
+              onTogglePin={handleTogglePin}
+            />
+          )}
+
           {activeView === 'threshold' && (
             <ThresholdGrowthView
               schools={SCHOOLS}
@@ -157,7 +166,7 @@ export function App() {
         </main>
 
         {/* Clean Footer */}
-        <footer className="mt-auto px-6 py-3 border-t border-slate-200/80 bg-white/70 flex items-center justify-between text-[11px] text-slate-500">
+        <footer className="mt-auto px-4 sm:px-6 py-3 border-t border-slate-200/80 bg-white/70 flex flex-col sm:flex-row items-center justify-between gap-1 text-center sm:text-left text-[11px] text-slate-500">
           <span>© sanskrit-e-solutions · aLIGN Management Suite (160-school executive analytics)</span>
           <span>Live Data-Driven Insights</span>
         </footer>

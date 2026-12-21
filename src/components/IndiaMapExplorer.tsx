@@ -329,7 +329,7 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
             </div>
           </div>
 
-          <div className="relative flex-1 min-h-[470px] flex items-center justify-center bg-gradient-to-b from-slate-50/70 to-blue-50/30 rounded-xl border border-slate-100 overflow-hidden p-2">
+          <div className="relative flex-1 min-h-[340px] sm:min-h-[470px] flex items-center justify-center bg-gradient-to-b from-slate-50/70 to-blue-50/30 rounded-xl border border-slate-100 overflow-hidden p-2">
             <svg
               viewBox={IndiaMapData.viewBox}
               className="w-full max-w-[490px] h-auto max-h-[520px] select-none drop-shadow-sm"

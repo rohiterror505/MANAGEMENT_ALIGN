@@ -141,3 +141,26 @@ export const SKILL_DEPTH_COLORS: Record<string, string> = {
 };
 
 export const COMPARE_COLORS = ['#1d4ed8', '#f97316', '#10b981', '#ec4899'];
+
+export const GRADE_KEYS = [
+  'Class 6',
+  'Class 7',
+  'Class 8',
+  'Class 9',
+  'Class 10',
+  'Class 11',
+  'Class 12',
+] as const;
+
+// Common subjects offered across ALL 160 schools (apples-to-apples scale)
+export const COMMON_SUBJECTS_BY_TIER = {
+  middleSecondary: ['English', 'Mathematics', 'Science', 'Social Studies', 'Hindi'],
+  senior: ['English', 'Mathematics', 'Physics', 'Chemistry', 'Economics', 'Accountancy'],
+} as const;
+
+export function getCommonSubjectsForGrade(grade: string): string[] {
+  if (grade === 'Class 11' || grade === 'Class 12') {
+    return [...COMMON_SUBJECTS_BY_TIER.senior];
+  }
+  return [...COMMON_SUBJECTS_BY_TIER.middleSecondary];
+}
