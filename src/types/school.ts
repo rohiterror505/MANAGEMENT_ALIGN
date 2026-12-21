@@ -111,7 +111,6 @@ export type ActiveView =
   | 'overview'
   | 'map'
   | 'matrix'
-  | 'subjects'
   | 'threshold'
   | 'competency'
   | 'compare';

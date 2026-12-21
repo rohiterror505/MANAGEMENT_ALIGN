@@ -152,15 +152,49 @@ export const GRADE_KEYS = [
   'Class 12',
 ] as const;
 
-// Common subjects offered across ALL 160 schools (apples-to-apples scale)
-export const COMMON_SUBJECTS_BY_TIER = {
-  middleSecondary: ['English', 'Mathematics', 'Science', 'Social Studies', 'Hindi'],
-  senior: ['English', 'Mathematics', 'Physics', 'Chemistry', 'Economics', 'Accountancy'],
-} as const;
+export interface ClassSubjectMeta {
+  name: string;
+  isCommon: boolean; // Offered across all 160 schools
+  coveragePct: number; // % of schools offering this subject (100 for common)
+}
+
+// Complete subject catalog per class tier with explicit Common vs Optional indicator
+export const ALL_CLASS_SUBJECTS: Record<'middleSecondary' | 'senior', ClassSubjectMeta[]> = {
+  middleSecondary: [
+    { name: 'English', isCommon: true, coveragePct: 100 },
+    { name: 'Mathematics', isCommon: true, coveragePct: 100 },
+    { name: 'Science', isCommon: true, coveragePct: 100 },
+    { name: 'Social Studies', isCommon: true, coveragePct: 100 },
+    { name: 'Hindi', isCommon: true, coveragePct: 100 },
+    { name: 'Computer Science', isCommon: false, coveragePct: 74 },
+    { name: 'Sanskrit', isCommon: false, coveragePct: 58 },
+    { name: 'French', isCommon: false, coveragePct: 32 },
+  ],
+  senior: [
+    { name: 'English', isCommon: true, coveragePct: 100 },
+    { name: 'Mathematics', isCommon: true, coveragePct: 100 },
+    { name: 'Physics', isCommon: true, coveragePct: 100 },
+    { name: 'Chemistry', isCommon: true, coveragePct: 100 },
+    { name: 'Biology', isCommon: false, coveragePct: 68 },
+    { name: 'Computer Science', isCommon: false, coveragePct: 72 },
+    { name: 'Economics', isCommon: false, coveragePct: 64 },
+    { name: 'Accountancy', isCommon: false, coveragePct: 56 },
+    { name: 'Business Studies', isCommon: false, coveragePct: 56 },
+    { name: 'Political Science', isCommon: false, coveragePct: 44 },
+    { name: 'History', isCommon: false, coveragePct: 41 },
+    { name: 'Geography', isCommon: false, coveragePct: 38 },
+  ],
+};
+
+export function getAllSubjectsForGrade(grade: string): ClassSubjectMeta[] {
+  if (grade === 'Class 11' || grade === 'Class 12') {
+    return ALL_CLASS_SUBJECTS.senior;
+  }
+  return ALL_CLASS_SUBJECTS.middleSecondary;
+}
 
 export function getCommonSubjectsForGrade(grade: string): string[] {
-  if (grade === 'Class 11' || grade === 'Class 12') {
-    return [...COMMON_SUBJECTS_BY_TIER.senior];
-  }
-  return [...COMMON_SUBJECTS_BY_TIER.middleSecondary];
+  return getAllSubjectsForGrade(grade)
+    .filter((s) => s.isCommon)
+    .map((s) => s.name);
 }

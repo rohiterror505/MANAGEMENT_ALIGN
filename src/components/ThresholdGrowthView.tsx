@@ -11,7 +11,6 @@ import {
   Cell,
 } from 'recharts';
 import {
-  AlertTriangle,
   CheckSquare,
   Square,
   SlidersHorizontal,
@@ -20,10 +19,22 @@ import {
   Minus,
   ChevronLeft,
   ChevronRight,
+  ArrowUpNarrowWide,
+  ArrowDownWideNarrow,
+  Search,
+  Download,
+  AlertCircle,
+  Columns2,
+  List,
 } from 'lucide-react';
-import { School, Zone } from '../types/school';
-import { ZONE_COLORS } from '../data/benchmarks';
-import { avg, round1, ZONES } from '../utils/analytics';
+import { GradeKey, School, Zone } from '../types/school';
+import {
+  getAllSubjectsForGrade,
+  getCommonSubjectsForGrade,
+  GRADE_KEYS,
+  ZONE_COLORS,
+} from '../data/benchmarks';
+import { avg, formatNumberIN, round1, ZONES } from '../utils/analytics';
 import { buildThresholdInsights } from '../utils/insights';
 import { InsightsPanel } from './InsightsPanel';
 
@@ -34,59 +45,32 @@ interface ThresholdGrowthViewProps {
 }
 
 type ActiveScaleTab = 'performance' | 'growth';
-type ScoreMetric = 'academicScore' | 'compositeScore' | 'coCurricularScore';
-type PerformanceBand = 'critical' | 'adequate' | 'good' | 'excellent';
-type ScoreFocus = 'atrisk' | 'bottom15' | 'top15' | 'all';
+type DisplayMode = 'butterfly' | 'list';
 type GrowthFocus = 'extremes' | 'declining' | 'growing' | 'flat' | 'all';
 
-const BAND_META: Record<
-  PerformanceBand,
-  { label: string; short: string; range: string; color: string; bg: string; border: string; text: string }
-> = {
-  critical: {
-    label: 'Below 40% (Critical)',
-    short: 'Critical',
-    range: '< 40%',
-    color: '#ef4444',
-    bg: '#fef2f2',
-    border: '#fecaca',
-    text: '#b91c1c',
-  },
-  adequate: {
-    label: 'Adequate',
-    short: 'Adequate',
-    range: '40–60%',
-    color: '#f59e0b',
-    bg: '#fffbeb',
-    border: '#fde68a',
-    text: '#b45309',
-  },
-  good: {
-    label: 'Good',
-    short: 'Good',
-    range: '61–80%',
-    color: '#2563eb',
-    bg: '#eff6ff',
-    border: '#bfdbfe',
-    text: '#1d4ed8',
-  },
-  excellent: {
-    label: 'Excellent',
-    short: 'Excellent',
-    range: '81–100%',
-    color: '#10b981',
-    bg: '#ecfdf5',
-    border: '#a7f3d0',
-    text: '#047857',
-  },
-};
-
-function getBand(score: number): PerformanceBand {
-  if (score < 40) return 'critical';
-  if (score <= 60) return 'adequate';
-  if (score <= 80) return 'good';
-  return 'excellent';
+interface SubjectScaleRow {
+  school: School;
+  assessed: number;
+  below40Count: number;
+  adequateCount: number; // 41-60%
+  goodCount: number; // 61-80%
+  excellentCount: number; // 81-100%
+  above40Count: number; // 41-100%
+  below40Pct: number;
+  adequatePct: number;
+  goodPct: number;
+  excellentPct: number;
+  above40Pct: number;
+  avgScore: number;
+  matchedSubjects: number;
 }
+
+const BAND_COLORS = {
+  needImp: '#ef4444', // 0-40% (left of 0)
+  adequate: '#f59e0b', // 41-60% (right of 0, inner)
+  good: '#2563eb', // 61-80% (right of 0, middle)
+  excellent: '#059669', // 81-100% (right of 0, outer)
+};
 
 const PAGE_SIZE = 15;
 
@@ -97,87 +81,195 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<ActiveScaleTab>('performance');
   const [zoneFilter, setZoneFilter] = useState<Zone | 'All'>('All');
-  const [scoreMetric, setScoreMetric] = useState<ScoreMetric>('academicScore');
-  const [bandFilter, setBandFilter] = useState<PerformanceBand | 'all'>('all');
-  const [scoreFocus, setScoreFocus] = useState<ScoreFocus>('atrisk');
-  const [scorePage, setScorePage] = useState(0);
 
+  // Common Subject 4-Band Butterfly state
+  const [selectedGrade, setSelectedGrade] = useState<GradeKey>('Class 10');
+  const allGradeSubjects = useMemo(
+    () => getAllSubjectsForGrade(selectedGrade),
+    [selectedGrade]
+  );
+  const commonSubjectNames = useMemo(
+    () => getCommonSubjectsForGrade(selectedGrade),
+    [selectedGrade]
+  );
+  const [checkedSubjects, setCheckedSubjects] = useState<string[]>(() =>
+    getCommonSubjectsForGrade('Class 10')
+  );
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc'); // asc = least 0-40% first (#1 best)
+  const [displayMode, setDisplayMode] = useState<DisplayMode>('butterfly');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [scorePage, setScorePage] = useState(0);
+  const [hoveredRowId, setHoveredRowId] = useState<string | null>(null);
+
+  // Growth tab state
   const [growthFocus, setGrowthFocus] = useState<GrowthFocus>('extremes');
   const [growthPage, setGrowthPage] = useState(0);
+
+  const handleGradeChange = (g: GradeKey) => {
+    setSelectedGrade(g);
+    setCheckedSubjects(getCommonSubjectsForGrade(g));
+    setScorePage(0);
+  };
+
+  const toggleSubject = (name: string) => {
+    setCheckedSubjects((prev) => {
+      if (prev.includes(name)) {
+        if (prev.length === 1) return prev; // Keep at least 1 checked
+        return prev.filter((x) => x !== name);
+      }
+      return [...prev, name];
+    });
+    setScorePage(0);
+  };
+
+  const hasOptionalChecked = useMemo(
+    () =>
+      checkedSubjects.some(
+        (name) => !allGradeSubjects.find((s) => s.name === name)?.isCommon
+      ),
+    [checkedSubjects, allGradeSubjects]
+  );
+
+  // Actual school coverage count per subject in selected grade (out of all 160)
+  const actualCoverageMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const meta of allGradeSubjects) {
+      map[meta.name] = schools.filter(
+        (s) => Boolean(s.subjectStats[selectedGrade]?.[meta.name])
+      ).length;
+    }
+    return map;
+  }, [schools, selectedGrade, allGradeSubjects]);
 
   const scopedSchools = useMemo(
     () => (zoneFilter === 'All' ? schools : schools.filter((s) => s.zone === zoneFilter)),
     [schools, zoneFilter]
   );
 
-  // ================= PERFORMANCE (40% ORIGIN) =================
-  const rankedByScore = useMemo(
-    () => [...scopedSchools].sort((a, b) => b[scoreMetric] - a[scoreMetric]),
-    [scopedSchools, scoreMetric]
+  // Build aggregated 4-band distribution across selected subjects
+  const subjectScaleRows: SubjectScaleRow[] = useMemo(() => {
+    const activeNames = checkedSubjects.filter((n) =>
+      allGradeSubjects.some((m) => m.name === n)
+    );
+    const chosen = activeNames.length ? activeNames : commonSubjectNames;
+
+    const list: SubjectScaleRow[] = [];
+    for (const school of scopedSchools) {
+      const gradeMap = school.subjectStats[selectedGrade] ?? {};
+      let assessed = 0;
+      let below40Count = 0;
+      let adequateCount = 0;
+      let goodCount = 0;
+      let excellentCount = 0;
+      let above40Count = 0;
+      let matchedSubjects = 0;
+      const avgs: number[] = [];
+
+      for (const subj of chosen) {
+        const st = gradeMap[subj];
+        if (!st) continue;
+        matchedSubjects += 1;
+        assessed += st.assessed;
+        below40Count += st.below40Count;
+        adequateCount += st.band41_60Count;
+        goodCount += st.band61_80Count;
+        excellentCount += st.band81_100Count;
+        above40Count += st.above40Count;
+        avgs.push(st.avgScore);
+      }
+
+      if (matchedSubjects === 0 || assessed === 0) continue;
+
+      const below40Pct = round1((below40Count / assessed) * 100);
+      const above40Pct = round1(100 - below40Pct);
+      const adequatePct = round1((adequateCount / assessed) * 100);
+      const goodPct = round1((goodCount / assessed) * 100);
+      const excellentPct = round1(Math.max(0, above40Pct - adequatePct - goodPct));
+
+      list.push({
+        school,
+        assessed,
+        below40Count,
+        adequateCount,
+        goodCount,
+        excellentCount,
+        above40Count,
+        below40Pct,
+        adequatePct,
+        goodPct,
+        excellentPct,
+        above40Pct,
+        avgScore: round1(avg(avgs)),
+        matchedSubjects,
+      });
+    }
+    return list;
+  }, [scopedSchools, selectedGrade, checkedSubjects, allGradeSubjects, commonSubjectNames]);
+
+  // Rank strictly so Rank #1 has LEAST 0–40% (shortest left) & MAXIMUM 41–100% (longest right)!
+  const rankedRows = useMemo(() => {
+    return [...subjectScaleRows].sort((a, b) => {
+      if (a.below40Pct !== b.below40Pct) {
+        return sortOrder === 'asc'
+          ? a.below40Pct - b.below40Pct
+          : b.below40Pct - a.below40Pct;
+      }
+      if (b.excellentPct !== a.excellentPct) {
+        return sortOrder === 'asc'
+          ? b.excellentPct - a.excellentPct
+          : a.excellentPct - b.excellentPct;
+      }
+      return sortOrder === 'asc' ? b.avgScore - a.avgScore : a.avgScore - b.avgScore;
+    });
+  }, [subjectScaleRows, sortOrder]);
+
+  const filteredRankedRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return rankedRows;
+    return rankedRows.filter(
+      (r) =>
+        r.school.name.toLowerCase().includes(q) ||
+        r.school.city.toLowerCase().includes(q) ||
+        r.school.stateName.toLowerCase().includes(q) ||
+        r.school.code.toLowerCase().includes(q)
+    );
+  }, [rankedRows, searchQuery]);
+
+  // Portfolio totals
+  const scaleTotals = useMemo(() => {
+    const assessed = subjectScaleRows.reduce((s, r) => s + r.assessed, 0);
+    const b40 = subjectScaleRows.reduce((s, r) => s + r.below40Count, 0);
+    const adeq = subjectScaleRows.reduce((s, r) => s + r.adequateCount, 0);
+    const good = subjectScaleRows.reduce((s, r) => s + r.goodCount, 0);
+    const exc = subjectScaleRows.reduce((s, r) => s + r.excellentCount, 0);
+    const safe = Math.max(1, assessed);
+    const bestSorted = [...subjectScaleRows].sort((a, b) => a.below40Pct - b.below40Pct);
+    return {
+      schoolsCount: subjectScaleRows.length,
+      assessed,
+      b40,
+      b40Pct: round1((b40 / safe) * 100),
+      adeqPct: round1((adeq / safe) * 100),
+      goodPct: round1((good / safe) * 100),
+      excPct: round1((exc / safe) * 100),
+      above40Pct: round1(((assessed - b40) / safe) * 100),
+      rank1: bestSorted[0],
+      rankLast: bestSorted[bestSorted.length - 1],
+    };
+  }, [subjectScaleRows]);
+
+  // 2-column split (just like reference image: left column #1..half, right column half+1..N)
+  const splitIndex = Math.ceil(filteredRankedRows.length / 2);
+  const leftHalf = filteredRankedRows.slice(0, splitIndex);
+  const rightHalf = filteredRankedRows.slice(splitIndex);
+
+  const totalScorePages = Math.max(1, Math.ceil(filteredRankedRows.length / PAGE_SIZE));
+  const pagedListRows = filteredRankedRows.slice(
+    Math.min(scorePage, totalScorePages - 1) * PAGE_SIZE,
+    (Math.min(scorePage, totalScorePages - 1) + 1) * PAGE_SIZE
   );
 
-  const bandCounts = useMemo(() => {
-    const c: Record<PerformanceBand, number> = { critical: 0, adequate: 0, good: 0, excellent: 0 };
-    rankedByScore.forEach((s) => {
-      c[getBand(s[scoreMetric])] += 1;
-    });
-    return c;
-  }, [rankedByScore, scoreMetric]);
-
-  // Clean 10%-bucket histogram around the 40% origin (only 8 spacious columns!)
-  const scoreHistogram = useMemo(() => {
-    const bins = [
-      { label: '25–30%', min: 0, max: 30, color: '#dc2626', band: 'critical' as PerformanceBand },
-      { label: '30–35%', min: 30, max: 35, color: '#ef4444', band: 'critical' as PerformanceBand },
-      { label: '35–40%', min: 35, max: 40, color: '#f87171', band: 'critical' as PerformanceBand },
-      { label: '40–50%', min: 40, max: 50, color: '#f59e0b', band: 'adequate' as PerformanceBand },
-      { label: '50–60%', min: 50, max: 60, color: '#fbbf24', band: 'adequate' as PerformanceBand },
-      { label: '60–70%', min: 60, max: 70, color: '#3b82f6', band: 'good' as PerformanceBand },
-      { label: '70–80%', min: 70, max: 80, color: '#2563eb', band: 'good' as PerformanceBand },
-      { label: '80–90%', min: 80, max: 90, color: '#10b981', band: 'excellent' as PerformanceBand },
-      { label: '90–100%', min: 90, max: 101, color: '#059669', band: 'excellent' as PerformanceBand },
-    ];
-    return bins.map((b) => ({
-      ...b,
-      count: rankedByScore.filter((s) => {
-        const v = s[scoreMetric];
-        return v >= b.min && v < b.max;
-      }).length,
-    }));
-  }, [rankedByScore, scoreMetric]);
-
-  // Clean focused subset for the diverging lollipop chart (NEVER 160 crammed bars!)
-  const scoreLollipopRows = useMemo(() => {
-    const base =
-      bandFilter !== 'all'
-        ? rankedByScore.filter((s) => getBand(s[scoreMetric]) === bandFilter)
-        : rankedByScore;
-
-    if (bandFilter !== 'all') {
-      return base.slice(0, PAGE_SIZE);
-    }
-    if (scoreFocus === 'atrisk') {
-      // Every school <40% PLUS the closest borderline schools up to 15 rows total
-      const below = rankedByScore.filter((s) => s[scoreMetric] < 40);
-      const borderline = [...rankedByScore]
-        .filter((s) => s[scoreMetric] >= 40)
-        .sort((a, b) => a[scoreMetric] - b[scoreMetric])
-        .slice(0, Math.max(6, PAGE_SIZE - below.length));
-      return [...borderline.reverse(), ...below].sort((a, b) => b[scoreMetric] - a[scoreMetric]);
-    }
-    if (scoreFocus === 'bottom15') {
-      return rankedByScore.slice(-PAGE_SIZE);
-    }
-    if (scoreFocus === 'top15') {
-      return rankedByScore.slice(0, PAGE_SIZE);
-    }
-    const start = scorePage * PAGE_SIZE;
-    return rankedByScore.slice(start, start + PAGE_SIZE);
-  }, [rankedByScore, bandFilter, scoreFocus, scorePage, scoreMetric]);
-
-  const totalScorePages = Math.max(1, Math.ceil(rankedByScore.length / PAGE_SIZE));
-
-  // ================= GROWTH (0% ORIGIN) =================
+  // ================= GROWTH TAB DATA (0% ORIGIN) =================
   const rankedByGrowth = useMemo(
     () => [...scopedSchools].sort((a, b) => b.yoyGrowth - a.yoyGrowth),
     [scopedSchools]
@@ -195,7 +287,6 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
     };
   }, [scopedSchools]);
 
-  // Clean 2%-bucket histogram around the 0% origin (only 9 spacious columns!)
   const growthHistogram = useMemo(() => {
     const bins = [
       { label: '−6 to −4%', min: -10, max: -4, color: '#dc2626' },
@@ -235,24 +326,61 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
 
   const totalGrowthPages = Math.max(1, Math.ceil(rankedByGrowth.length / PAGE_SIZE));
 
-  const metricLabel =
-    scoreMetric === 'academicScore'
-      ? 'Academic Avg'
-      : scoreMetric === 'compositeScore'
-      ? 'Composite Avg'
-      : 'Co-Curricular Avg';
+  const handleExportCsv = () => {
+    const activeSubjects = checkedSubjects.join(' | ');
+    const headers = [
+      'Rank',
+      'Code',
+      'School',
+      'Zone',
+      'State',
+      'Class',
+      'Selected Subjects',
+      'Assessed',
+      '0-40% Need Imp %',
+      '0-40% Count',
+      '41-60% Adequate %',
+      '61-80% Good %',
+      '81-100% Excellent %',
+      '41-100% Total %',
+    ];
+    const rows = rankedRows.map((r, i) => [
+      i + 1,
+      r.school.code,
+      `"${r.school.name}"`,
+      r.school.zone,
+      r.school.stateName,
+      selectedGrade,
+      `"${activeSubjects}"`,
+      r.assessed,
+      r.below40Pct,
+      r.below40Count,
+      r.adequatePct,
+      r.goodPct,
+      r.excellentPct,
+      r.above40Pct,
+    ]);
+    const csv = [headers.join(','), ...rows.map((x) => x.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `align-threshold-4band-${selectedGrade.toLowerCase().replace(/\s+/g, '-')}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
-    <div className="space-y-5">
-      {/* Clean Header + Primary Tab Switch */}
+    <div className="space-y-4 sm:space-y-5">
+      {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
-          <h1 className="text-[22px] font-bold text-[#114b9e] tracking-tight flex items-center gap-2">
-            <SlidersHorizontal className="w-6 h-6 text-[#f97316]" />
-            Threshold &amp; Growth View
+          <h1 className="text-[20px] sm:text-[22px] font-bold text-[#114b9e] tracking-tight flex items-center gap-2">
+            <SlidersHorizontal className="w-5 h-5 sm:w-6 sm:h-6 text-[#f97316] shrink-0" />
+            Threshold &amp; Growth Scale
           </h1>
-          <p className="text-[13px] text-slate-500 mt-0.5">
-            Clean two-step executive view: distribution at a glance, then readable ranked diverging bars
+          <p className="text-[12.5px] sm:text-[13px] text-slate-500 mt-0.5">
+            Compare all schools across selected <b>common subjects</b> using a diverging <b>4-band butterfly scale</b> (0–40% left vs. 41–100% right) and <b>0% growth scale</b>
           </p>
         </div>
 
@@ -260,17 +388,17 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
           <div className="inline-flex bg-white border border-slate-200 rounded-lg p-1 shadow-xs">
             <button
               onClick={() => setActiveTab('performance')}
-              className={`px-3.5 py-1.5 rounded-md text-xs font-bold transition-all ${
+              className={`px-3 sm:px-3.5 py-1.5 rounded-md text-xs font-bold transition-all ${
                 activeTab === 'performance'
                   ? 'bg-[#114b9e] text-white shadow-xs'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              40% Threshold Scale
+              4-Band Common Scale
             </button>
             <button
               onClick={() => setActiveTab('growth')}
-              className={`px-3.5 py-1.5 rounded-md text-xs font-bold transition-all ${
+              className={`px-3 sm:px-3.5 py-1.5 rounded-md text-xs font-bold transition-all ${
                 activeTab === 'growth'
                   ? 'bg-[#114b9e] text-white shadow-xs'
                   : 'text-slate-600 hover:bg-slate-100'
@@ -300,250 +428,339 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
       </div>
 
       {/* ========================================================
-          TAB 1: 40% PERFORMANCE SCALE (AIRY, UNCLUTTERED)
+          TAB 1: 4-BAND COMMON SUBJECT BUTTERFLY SCALE (MATCHING IMAGE)
           ======================================================== */}
       {activeTab === 'performance' && (
-        <div className="space-y-5">
-          {/* Metric Selector + 100% Proportional Segmented Strip */}
-          <div className="card-surface p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div>
-                <h2 className="text-[15.5px] font-bold text-[#114b9e]">
-                  Portfolio Distribution Around 40% Origin — {metricLabel}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Click any band below to filter the ranked chart
-                </p>
-              </div>
-              <div className="inline-flex flex-wrap bg-slate-100 border border-slate-200 rounded-lg p-1 shrink-0">
-                {(
-                  [
-                    { id: 'academicScore', label: 'Academic Avg' },
-                    { id: 'compositeScore', label: 'Composite Avg' },
-                    { id: 'coCurricularScore', label: 'Co-Curricular Avg' },
-                  ] as { id: ScoreMetric; label: string }[]
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    onClick={() => {
-                      setScoreMetric(opt.id);
-                      setBandFilter('all');
-                      setScorePage(0);
-                    }}
-                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
-                      scoreMetric === opt.id ? 'bg-white text-[#114b9e] shadow-xs' : 'text-slate-600'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Single Clean Proportional 100% Bar */}
-            <div className="w-full h-11 rounded-xl overflow-hidden flex border border-slate-200 shadow-inner">
-              {(['critical', 'adequate', 'good', 'excellent'] as PerformanceBand[]).map((b) => {
-                const count = bandCounts[b];
-                if (!count) return null;
-                const pct = (count / scopedSchools.length) * 100;
-                const meta = BAND_META[b];
-                const active = bandFilter === b;
-                return (
-                  <button
-                    key={b}
-                    onClick={() => setBandFilter(active ? 'all' : b)}
-                    style={{
-                      width: `${pct}%`,
-                      backgroundColor: meta.color,
-                      opacity: bandFilter === 'all' || active ? 1 : 0.35,
-                    }}
-                    className="h-full flex items-center justify-center text-white font-bold text-xs transition-all hover:brightness-105 relative border-r border-white/40 last:border-r-0"
-                    title={`${meta.label}: ${count} schools (${Math.round(pct)}%)`}
-                  >
-                    {pct >= 9 && (
-                      <span className="truncate px-1.5">
-                        {count} ({Math.round(pct)}%)
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* 4 Spacious Clickable Band Legends */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              {(['critical', 'adequate', 'good', 'excellent'] as PerformanceBand[]).map((b) => {
-                const meta = BAND_META[b];
-                const count = bandCounts[b];
-                const pct = scopedSchools.length ? Math.round((count / scopedSchools.length) * 100) : 0;
-                const active = bandFilter === b;
-                return (
-                  <button
-                    key={b}
-                    onClick={() => setBandFilter(active ? 'all' : b)}
-                    className={`rounded-xl border px-3.5 py-2.5 text-left transition-all flex items-center justify-between gap-2 ${
-                      active ? 'ring-2 ring-offset-1 shadow-sm' : 'hover:shadow-xs'
-                    }`}
-                    style={{
-                      backgroundColor: meta.bg,
-                      borderColor: active ? meta.color : meta.border,
-                    }}
-                  >
-                    <div>
-                      <div className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color: meta.text }}>
-                        {meta.short}
-                      </div>
-                      <div className="text-[10.5px] text-slate-600">{meta.range}</div>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-[18px] font-extrabold text-slate-900 leading-none">{count}</div>
-                      <div className="text-[10px] font-medium text-slate-500 mt-0.5">{pct}%</div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Clean 9-Column Histogram with Crisp 40% Origin Line */}
-            <div className="pt-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
-                Score Distribution Histogram (Schools per Bucket)
-              </div>
-              <div className="h-[220px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={scoreHistogram} margin={{ top: 18, right: 16, left: -12, bottom: 4 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 11, fontWeight: 600, fill: '#334155' }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} />
-                    <Tooltip formatter={(val: number) => [`${val} schools`, 'Count']} />
-                    <ReferenceLine
-                      x="40–50%"
-                      stroke="#0f172a"
-                      strokeWidth={2}
-                      strokeDasharray="5 3"
-                      position="start"
-                      label={{
-                        value: '40% ORIGIN →',
-                        position: 'top',
-                        fill: '#0f172a',
-                        fontSize: 10.5,
-                        fontWeight: 800,
-                      }}
-                    />
-                    <Bar
-                      dataKey="count"
-                      radius={[6, 6, 0, 0]}
-                      barSize={44}
-                      className="cursor-pointer"
-                      onClick={(d) => {
-                        if (d && d.band) {
-                          const b = d.band as PerformanceBand;
-                          setBandFilter(bandFilter === b ? 'all' : b);
-                        }
-                      }}
-                    >
-                      {scoreHistogram.map((bin) => (
-                        <Cell
-                          key={bin.label}
-                          fill={bin.color}
-                          fillOpacity={bandFilter === 'all' || bandFilter === bin.band ? 0.92 : 0.25}
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          </div>
-
-          {/* Spacious Ranked Diverging Lollipop Chart (Readable Names, Max 15 Rows) */}
-          <div className="card-surface p-5 space-y-4">
-            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-              <div>
-                <h2 className="text-[15.5px] font-bold text-[#114b9e] flex items-center gap-2">
-                  {bandCounts.critical > 0 && scoreFocus === 'atrisk' && bandFilter === 'all' && (
-                    <AlertTriangle className="w-4 h-4 text-rose-600" />
-                  )}
-                  Ranked Schools vs. 40% Origin Line
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {bandFilter !== 'all'
-                    ? `Filtered to ${BAND_META[bandFilter].label} band (top ${scoreLollipopRows.length} shown)`
-                    : scoreFocus === 'atrisk'
-                    ? `All ${bandCounts.critical} schools below 40% plus nearest borderline campuses`
-                    : scoreFocus === 'bottom15'
-                    ? 'Lowest 15 campuses by rank'
-                    : scoreFocus === 'top15'
-                    ? 'Highest 15 campuses by rank'
-                    : `Showing page ${scorePage + 1} of ${totalScorePages} (${PAGE_SIZE} schools per page)`}
-                </p>
-              </div>
-
+        <div className="space-y-4 sm:space-y-5">
+          {/* Class + Full Subject Catalog with COMMON / OPTIONAL indicators */}
+          <div className="card-surface p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
               <div className="flex items-center gap-2 flex-wrap">
-                {bandFilter !== 'all' && (
-                  <button
-                    onClick={() => setBandFilter('all')}
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700"
-                  >
-                    Clear Band Filter
-                  </button>
-                )}
-                <div className="inline-flex flex-wrap bg-slate-100 border border-slate-200 rounded-lg p-1">
-                  {(
-                    [
-                      { id: 'atrisk', label: 'Below 40% + Borderline' },
-                      { id: 'bottom15', label: 'Bottom 15' },
-                      { id: 'top15', label: 'Top 15' },
-                      { id: 'all', label: 'All (Paged)' },
-                    ] as { id: ScoreFocus; label: string }[]
-                  ).map((f) => (
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                  1. Class:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {GRADE_KEYS.map((g) => (
                     <button
-                      key={f.id}
-                      onClick={() => {
-                        setScoreFocus(f.id);
-                        setBandFilter('all');
-                        setScorePage(0);
-                      }}
-                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all whitespace-nowrap ${
-                        scoreFocus === f.id && bandFilter === 'all'
-                          ? 'bg-white text-[#114b9e] shadow-xs'
-                          : 'text-slate-600'
+                      key={g}
+                      onClick={() => handleGradeChange(g)}
+                      className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
+                        selectedGrade === g
+                          ? 'bg-[#114b9e] text-white border-[#114b9e] shadow-xs'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-blue-50 hover:text-[#114b9e]'
                       }`}
                     >
-                      {f.label}
+                      {g}
                     </button>
                   ))}
                 </div>
               </div>
+
+              <button
+                onClick={handleExportCsv}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 self-start md:self-auto"
+              >
+                <Download className="w-3.5 h-3.5" /> CSV
+              </button>
             </div>
 
-            <DivergingLollipopList
-              rows={scoreLollipopRows.map((s) => ({
-                school: s,
-                rank: rankedByScore.findIndex((x) => x.id === s.id) + 1,
-                value: s[scoreMetric],
-                origin: 40,
-                min: 20,
-                max: 100,
-                unit: '%',
-                color: BAND_META[getBand(s[scoreMetric])].color,
-                tag: BAND_META[getBand(s[scoreMetric])].short,
-                tagBg: BAND_META[getBand(s[scoreMetric])].bg,
-                tagText: BAND_META[getBand(s[scoreMetric])].text,
-                tagBorder: BAND_META[getBand(s[scoreMetric])].border,
-              }))}
-              originLabel="40% Origin"
-              pinnedIds={pinnedIds}
-              onTogglePin={onTogglePin}
-            />
+            {/* All Subjects in Class with Common Indicator */}
+            <div className="pt-3 border-t border-slate-100 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                  2. All Subjects in {selectedGrade} — Tick 1, 2, or All Common Subjects ({checkedSubjects.length} selected)
+                </div>
+                <div className="flex items-center gap-2.5 text-[11px] font-bold">
+                  <button
+                    onClick={() => {
+                      setCheckedSubjects([...commonSubjectNames]);
+                      setScorePage(0);
+                    }}
+                    className="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200"
+                  >
+                    Select All Common ({commonSubjectNames.length})
+                  </button>
+                  <button
+                    onClick={() => {
+                      setCheckedSubjects([commonSubjectNames[0]]);
+                      setScorePage(0);
+                    }}
+                    className="text-slate-500 hover:text-slate-800 hover:underline"
+                  >
+                    Only {commonSubjectNames[0]}
+                  </button>
+                </div>
+              </div>
 
-            {scoreFocus === 'all' && bandFilter === 'all' && totalScorePages > 1 && (
-              <PaginationBar
-                page={scorePage}
-                totalPages={totalScorePages}
-                onPrev={() => setScorePage((p) => Math.max(0, p - 1))}
-                onNext={() => setScorePage((p) => Math.min(totalScorePages - 1, p + 1))}
-              />
+              <div className="flex flex-wrap gap-2">
+                {allGradeSubjects.map((meta) => {
+                  const checked = checkedSubjects.includes(meta.name);
+                  const offeringCount = actualCoverageMap[meta.name] ?? 0;
+                  return (
+                    <button
+                      key={meta.name}
+                      onClick={() => toggleSubject(meta.name)}
+                      className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold border transition-all ${
+                        checked
+                          ? meta.isCommon
+                            ? 'bg-blue-50 border-[#114b9e] text-[#114b9e] shadow-xs'
+                            : 'bg-amber-50 border-amber-500 text-amber-800 shadow-xs'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {checked ? (
+                        <CheckSquare
+                          className={`w-4 h-4 shrink-0 ${meta.isCommon ? 'text-[#114b9e]' : 'text-amber-600'}`}
+                        />
+                      ) : (
+                        <Square className="w-4 h-4 text-slate-300 shrink-0" />
+                      )}
+                      <span>{meta.name}</span>
+                      {meta.isCommon ? (
+                        <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[9px] font-extrabold uppercase tracking-wide">
+                          Common · 160
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[9px] font-bold">
+                          Opt · {offeringCount}/160
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {hasOptionalChecked && (
+                <div className="flex items-center gap-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Optional subject selected — only schools offering at least one checked subject ({scaleTotals.schoolsCount}/{scopedSchools.length}) appear on the scale. Click <b>Select All Common</b> for a strict 160/160 apples-to-apples comparison.
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 4-Band Portfolio Summary Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="card-surface p-3.5 border-rose-200 bg-rose-50/40">
+              <div className="text-[10.5px] font-extrabold uppercase text-rose-700">
+                0–40% · Need Imp. (Left)
+              </div>
+              <div className="text-[22px] font-extrabold text-rose-600 mt-0.5">
+                {scaleTotals.b40Pct}%
+              </div>
+              <div className="text-[10.5px] text-slate-600">
+                {formatNumberIN(scaleTotals.b40)} student entries
+              </div>
+            </div>
+            <div className="card-surface p-3.5 border-amber-200 bg-amber-50/40">
+              <div className="text-[10.5px] font-extrabold uppercase text-amber-700">
+                41–60% · Adequate
+              </div>
+              <div className="text-[22px] font-extrabold text-amber-700 mt-0.5">
+                {scaleTotals.adeqPct}%
+              </div>
+              <div className="text-[10.5px] text-slate-600">Right of 0 (inner band)</div>
+            </div>
+            <div className="card-surface p-3.5 border-blue-200 bg-blue-50/40">
+              <div className="text-[10.5px] font-extrabold uppercase text-[#114b9e]">
+                61–80% · Good
+              </div>
+              <div className="text-[22px] font-extrabold text-[#114b9e] mt-0.5">
+                {scaleTotals.goodPct}%
+              </div>
+              <div className="text-[10.5px] text-slate-600">Right of 0 (middle band)</div>
+            </div>
+            <div className="card-surface p-3.5 border-emerald-200 bg-emerald-50/40">
+              <div className="text-[10.5px] font-extrabold uppercase text-emerald-700">
+                81–100% · Excellent
+              </div>
+              <div className="text-[22px] font-extrabold text-emerald-700 mt-0.5">
+                {scaleTotals.excPct}%
+              </div>
+              <div className="text-[10.5px] text-slate-600">
+                #1: {scaleTotals.rank1?.school.city ?? '—'} ({scaleTotals.rank1?.below40Pct ?? 0}% &lt;40%)
+              </div>
+            </div>
+          </div>
+
+          {/* ==========================================================
+              THE 2-COLUMN DIVERGING 4-BAND BUTTERFLY CHART
+              (Matches uploaded reference image: Left #1..80, Right #81..160)
+              ========================================================== */}
+          <div className="card-surface p-4 sm:p-5 space-y-4">
+            {/* Toolbar */}
+            <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+              <div>
+                <h2 className="text-[15.5px] font-bold text-[#114b9e]">
+                  Diverging 4-Band School Scale — {selectedGrade} ({filteredRankedRows.length} schools)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Origin at <b>0%</b>: Left extends <b>0–40% Need Improvement</b> · Right stacks <b>41–60%</b> + <b>61–80%</b> + <b>81–100%</b> · Hover any row for exact breakdown, click to pin
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 sm:flex-initial min-w-[140px]">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={searchQuery}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setScorePage(0);
+                    }}
+                    placeholder="Find campus..."
+                    className="w-full sm:w-[150px] pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:border-[#114b9e] focus:outline-none"
+                  />
+                </div>
+
+                <div className="inline-flex bg-slate-100 border border-slate-200 rounded-lg p-1">
+                  <button
+                    onClick={() => setSortOrder('asc')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold ${
+                      sortOrder === 'asc' ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-600'
+                    }`}
+                    title="Least 0–40% first (Best at top)"
+                  >
+                    <ArrowUpNarrowWide className="w-3.5 h-3.5" /> Best First
+                  </button>
+                  <button
+                    onClick={() => setSortOrder('desc')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold ${
+                      sortOrder === 'desc' ? 'bg-white text-rose-600 shadow-xs' : 'text-slate-600'
+                    }`}
+                    title="Most 0–40% first (Priority at top)"
+                  >
+                    <ArrowDownWideNarrow className="w-3.5 h-3.5" /> Worst First
+                  </button>
+                </div>
+
+                <div className="inline-flex bg-slate-100 border border-slate-200 rounded-lg p-1">
+                  <button
+                    onClick={() => setDisplayMode('butterfly')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold ${
+                      displayMode === 'butterfly' ? 'bg-white text-[#114b9e] shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    <Columns2 className="w-3.5 h-3.5" /> Butterfly
+                  </button>
+                  <button
+                    onClick={() => setDisplayMode('list')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold ${
+                      displayMode === 'list' ? 'bg-white text-[#114b9e] shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    <List className="w-3.5 h-3.5" /> List
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* 4-Band Color Legend */}
+            <div className="flex items-center justify-center sm:justify-start gap-x-5 gap-y-2 flex-wrap text-[11px] font-bold text-slate-700 pb-2 border-b border-slate-100">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-xs" style={{ backgroundColor: BAND_COLORS.needImp }} />
+                0–40% Need Improvement <span className="font-normal text-slate-400">(← left of 0)</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-xs" style={{ backgroundColor: BAND_COLORS.adequate }} />
+                41–60% Adequate
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-xs" style={{ backgroundColor: BAND_COLORS.good }} />
+                61–80% Good
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-xs" style={{ backgroundColor: BAND_COLORS.excellent }} />
+                81–100% Excellent <span className="font-normal text-slate-400">(right of 0 →)</span>
+              </span>
+            </div>
+
+            {displayMode === 'butterfly' ? (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <ButterflyPanel
+                  title={
+                    sortOrder === 'asc'
+                      ? `Ranks #1 – #${leftHalf.length} (Lowest <40% → Best)`
+                      : `Ranks #1 – #${leftHalf.length} (Highest <40% → Priority)`
+                  }
+                  rows={leftHalf}
+                  startRank={1}
+                  hoveredRowId={hoveredRowId}
+                  onHover={setHoveredRowId}
+                  pinnedIds={pinnedIds}
+                  onTogglePin={onTogglePin}
+                />
+                {rightHalf.length > 0 && (
+                  <ButterflyPanel
+                    title={
+                      sortOrder === 'asc'
+                        ? `Ranks #${splitIndex + 1} – #${filteredRankedRows.length} (Higher <40% → Watch)`
+                        : `Ranks #${splitIndex + 1} – #${filteredRankedRows.length} (Lower <40% → Strongest)`
+                    }
+                    rows={rightHalf}
+                    startRank={splitIndex + 1}
+                    hoveredRowId={hoveredRowId}
+                    onHover={setHoveredRowId}
+                    pinnedIds={pinnedIds}
+                    onTogglePin={onTogglePin}
+                  />
+                )}
+              </div>
+            ) : (
+              /* Detailed Paged List View */
+              <div className="space-y-2">
+                {pagedListRows.map((row) => {
+                  const rank = rankedRows.findIndex((x) => x.school.id === row.school.id) + 1;
+                  const pinned = pinnedIds.includes(row.school.id);
+                  return (
+                    <div
+                      key={row.school.id}
+                      onClick={() => onTogglePin(row.school.id)}
+                      className={`grid grid-cols-1 lg:grid-cols-12 items-center gap-2.5 px-3 py-2.5 rounded-xl border cursor-pointer transition-all ${
+                        pinned ? 'bg-orange-50/50 border-[#f97316]' : 'bg-white border-slate-100 hover:border-blue-200'
+                      }`}
+                    >
+                      <div className="lg:col-span-4 flex items-center gap-2.5 min-w-0">
+                        <div className="shrink-0 text-slate-400">
+                          {pinned ? <CheckSquare className="w-4 h-4 text-[#f97316]" /> : <Square className="w-4 h-4" />}
+                        </div>
+                        <span className="text-xs font-extrabold px-2 py-0.5 rounded bg-slate-100 text-slate-700 min-w-[40px] text-center">
+                          #{rank}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900 truncate">
+                            {row.school.city} <span className="font-normal text-slate-500">· {row.school.stateName}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            {row.school.zone} · {formatNumberIN(row.assessed)} entries
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="lg:col-span-5">
+                        <DivergingBarTrack row={row} height={16} />
+                      </div>
+
+                      <div className="lg:col-span-3 flex items-center justify-between lg:justify-end gap-3 text-[11px]">
+                        <span className="font-extrabold text-rose-600">{row.below40Pct}% &lt;40</span>
+                        <span className="font-bold text-amber-600">{row.adequatePct}%</span>
+                        <span className="font-bold text-blue-600">{row.goodPct}%</span>
+                        <span className="font-bold text-emerald-700">{row.excellentPct}%</span>
+                      </div>
+                    </div>
+                  );
+                })}
+                {totalScorePages > 1 && (
+                  <PaginationBar
+                    page={scorePage}
+                    totalPages={totalScorePages}
+                    onPrev={() => setScorePage((p) => Math.max(0, p - 1))}
+                    onNext={() => setScorePage((p) => Math.min(totalScorePages - 1, p + 1))}
+                  />
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -564,7 +781,6 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
               </p>
             </div>
 
-            {/* Clean KPI Strip */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 flex items-center justify-between">
                 <div>
@@ -575,7 +791,6 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
                 </div>
                 <div className="text-[22px] font-extrabold text-slate-900">{growthStats.growing}</div>
               </div>
-
               <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between">
                 <div>
                   <div className="text-[11px] font-extrabold uppercase text-slate-600 flex items-center gap-1">
@@ -585,7 +800,6 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
                 </div>
                 <div className="text-[22px] font-extrabold text-slate-900">{growthStats.flat}</div>
               </div>
-
               <div className="rounded-xl border border-rose-200 bg-rose-50/70 px-4 py-3 flex items-center justify-between">
                 <div>
                   <div className="text-[11px] font-extrabold uppercase text-rose-700 flex items-center gap-1">
@@ -595,7 +809,6 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
                 </div>
                 <div className="text-[22px] font-extrabold text-slate-900">{growthStats.declining}</div>
               </div>
-
               <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 flex items-center justify-between">
                 <div>
                   <div className="text-[11px] font-extrabold uppercase text-[#114b9e]">Mean Growth</div>
@@ -607,7 +820,6 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
               </div>
             </div>
 
-            {/* Clean 9-Column Growth Histogram */}
             <div className="h-[220px] pt-2">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={growthHistogram} margin={{ top: 18, right: 16, left: -12, bottom: 4 }}>
@@ -639,7 +851,6 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
             </div>
           </div>
 
-          {/* Spacious Ranked Growth Diverging Lollipop Chart */}
           <div className="card-surface p-5 space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
               <div>
@@ -647,19 +858,10 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
                   Ranked Schools vs. 0% Growth Origin
                 </h2>
                 <p className="text-xs text-slate-500">
-                  {growthFocus === 'extremes'
-                    ? 'Side-by-side spotlight: 8 Fastest Growers vs. 8 Steepest Decliners'
-                    : growthFocus === 'declining'
-                    ? 'Steepest declining schools (<0%)'
-                    : growthFocus === 'growing'
-                    ? 'Fastest growing schools (>0%)'
-                    : growthFocus === 'flat'
-                    ? 'Flat / stagnant schools (−1% to +1%)'
-                    : `Showing page ${growthPage + 1} of ${totalGrowthPages} (${PAGE_SIZE} schools per page)`}
+                  Side-by-side diverging view around 0% year-over-year change
                 </p>
               </div>
-
-              <div className="inline-flex bg-slate-100 border border-slate-200 rounded-lg p-1 flex-wrap">
+              <div className="inline-flex flex-wrap bg-slate-100 border border-slate-200 rounded-lg p-1">
                 {(
                   [
                     { id: 'extremes', label: 'Top 8 vs Bottom 8' },
@@ -685,27 +887,11 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
               </div>
             </div>
 
-            <DivergingLollipopList
-              rows={growthLollipopRows.map((s) => {
-                const pos = s.yoyGrowth >= 0;
-                const flat = s.yoyGrowth >= -1 && s.yoyGrowth <= 1;
-                return {
-                  school: s,
-                  rank: rankedByGrowth.findIndex((x) => x.id === s.id) + 1,
-                  value: s.yoyGrowth,
-                  origin: 0,
-                  min: -6,
-                  max: 12,
-                  unit: '%',
-                  showSign: true,
-                  color: flat ? '#64748b' : pos ? '#10b981' : '#ef4444',
-                  tag: flat ? 'Flat' : pos ? 'Growing' : 'Declining',
-                  tagBg: flat ? '#f1f5f9' : pos ? '#ecfdf5' : '#fef2f2',
-                  tagText: flat ? '#475569' : pos ? '#047857' : '#b91c1c',
-                  tagBorder: flat ? '#cbd5e1' : pos ? '#a7f3d0' : '#fecaca',
-                };
-              })}
-              originLabel="0% Origin"
+            <GrowthLollipopList
+              rows={growthLollipopRows.map((s) => ({
+                school: s,
+                rank: rankedByGrowth.findIndex((x) => x.id === s.id) + 1,
+              }))}
               pinnedIds={pinnedIds}
               onTogglePin={onTogglePin}
             />
@@ -722,7 +908,7 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
         </div>
       )}
 
-      {/* Dynamic Threshold & Growth Insights */}
+      {/* Dynamic Insights */}
       <InsightsPanel
         title="Threshold & Growth Insights"
         subtitle="Flags sub-40% critical schools, borderline risks, complacency drops, and turnaround stars"
@@ -732,155 +918,284 @@ export const ThresholdGrowthView: React.FC<ThresholdGrowthViewProps> = ({
   );
 };
 
-interface LollipopRow {
-  school: School;
-  rank: number;
-  value: number;
-  origin: number;
-  min: number;
-  max: number;
-  unit: string;
-  showSign?: boolean;
-  color: string;
-  tag: string;
-  tagBg: string;
-  tagText: string;
-  tagBorder: string;
-}
-
-const DivergingLollipopList: React.FC<{
-  rows: LollipopRow[];
-  originLabel: string;
+// =========================================================================
+// 2-Column Diverging Stacked 4-Band Butterfly Panel (matches user's image!)
+// =========================================================================
+const ButterflyPanel: React.FC<{
+  title: string;
+  rows: SubjectScaleRow[];
+  startRank: number;
+  hoveredRowId: string | null;
+  onHover: (id: string | null) => void;
   pinnedIds: string[];
   onTogglePin: (id: string) => void;
-}> = ({ rows, originLabel, pinnedIds, onTogglePin }) => {
-  if (rows.length === 0) {
-    return (
-      <div className="py-10 text-center text-xs text-slate-500">
-        No schools match this filter.
+}> = ({ title, rows, startRank, hoveredRowId, onHover, pinnedIds, onTogglePin }) => {
+  // Symmetric axis scale: left side 100..0 (0-40% Need Imp), right side 0..100 (41-100% stacked)
+  // Using 55% max left / 100% max right visually balances data cleanly OR exact symmetric 100..0..100
+  // Let's use exact 50..0..100? Wait: user's image uses crisp symmetric or 80..0..100 with dashed ticks!
+  // Symmetric -100..0..100 guarantees true visual fairness (1% left == 1% right).
+  const ticks = [-100, -80, -60, -40, -20, 0, 20, 40, 60, 80, 100];
+  const hoveredRow = rows.find((r) => r.school.id === hoveredRowId);
+  const hoveredIdx = hoveredRow ? rows.indexOf(hoveredRow) : -1;
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white overflow-hidden relative flex flex-col">
+      <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[11px] font-bold text-slate-700">
+        <span>{title}</span>
+        <span className="text-[10px] font-semibold text-slate-400">
+          {rows.length} rows
+        </span>
       </div>
-    );
-  }
-  const { min, max, origin } = rows[0];
-  const originPct = ((origin - min) / (max - min)) * 100;
+
+      {/* Main stacked bars container */}
+      <div className="relative px-2 py-2 flex-1">
+        {/* Vertical dashed grid lines across the chart */}
+        <div className="pointer-events-none absolute inset-y-2 left-2 right-2">
+          {ticks.map((t) => {
+            const pct = ((t + 100) / 200) * 100;
+            return (
+              <div
+                key={t}
+                className="absolute top-0 bottom-0"
+                style={{
+                  left: `${pct}%`,
+                  borderLeft:
+                    t === 0
+                      ? '2px solid #0f172a'
+                      : '1px dashed rgba(148,163,184,0.45)',
+                  zIndex: t === 0 ? 15 : 0,
+                }}
+              />
+            );
+          })}
+        </div>
+
+        {/* School rows stacked cleanly */}
+        <div className="relative z-10 space-y-[1.5px]">
+          {rows.map((row) => {
+            const isHovered = hoveredRowId === row.school.id;
+            const isPinned = pinnedIds.includes(row.school.id);
+            return (
+              <div
+                key={row.school.id}
+                onMouseEnter={() => onHover(row.school.id)}
+                onMouseLeave={() => onHover(null)}
+                onClick={() => onTogglePin(row.school.id)}
+                className={`relative cursor-pointer transition-colors rounded-[2px] py-[1px] ${
+                  isHovered
+                    ? 'bg-sky-200/75 ring-1 ring-sky-400'
+                    : isPinned
+                    ? 'bg-orange-100/80'
+                    : ''
+                }`}
+              >
+                <DivergingBarTrack row={row} height={7} />
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Dynamic floating tooltip on hover */}
+        {hoveredRow && (
+          <div
+            className="pointer-events-none absolute z-30 left-1/2 -translate-x-1/2 bg-slate-900/95 text-white rounded-xl px-3.5 py-2.5 shadow-2xl border border-white/15 text-[11px] min-w-[235px]"
+            style={{
+              top:
+                hoveredIdx > rows.length * 0.65
+                  ? Math.max(8, hoveredIdx * 9.5 - 115)
+                  : hoveredIdx * 9.5 + 18,
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/15">
+              <span className="font-bold text-xs truncate">
+                #{startRank + hoveredIdx} {hoveredRow.school.city} ({hoveredRow.school.zone})
+              </span>
+              <span className="text-[10px] text-slate-300 shrink-0">
+                {formatNumberIN(hoveredRow.assessed)} entries
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 mt-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-rose-300 font-semibold">0–40%:</span>
+                <b>{hoveredRow.below40Pct}% ({hoveredRow.below40Count})</b>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-amber-300 font-semibold">41–60%:</span>
+                <b>{hoveredRow.adequatePct}%</b>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-blue-300 font-semibold">61–80%:</span>
+                <b>{hoveredRow.goodPct}%</b>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-emerald-300 font-semibold">81–100%:</span>
+                <b>{hoveredRow.excellentPct}%</b>
+              </div>
+            </div>
+            <div className="text-[9.5px] text-slate-400 mt-1.5 pt-1 border-t border-white/10">
+              {pinnedIds.includes(hoveredRow.school.id) ? '★ Pinned — click to unpin' : 'Click row to pin for comparison'}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom symmetric numeric axis (100 80 60 40 20 0 20 40 60 80 100) */}
+      <div className="px-2 pb-2 pt-1 border-t border-slate-100 bg-slate-50/70">
+        <div className="relative h-4 text-[9.5px] font-semibold text-slate-500">
+          {ticks.map((t) => {
+            const pct = ((t + 100) / 200) * 100;
+            return (
+              <span
+                key={t}
+                className={`absolute -translate-x-1/2 ${t === 0 ? 'font-extrabold text-slate-900' : ''}`}
+                style={{ left: `${pct}%` }}
+              >
+                {Math.abs(t)}
+              </span>
+            );
+          })}
+        </div>
+        <div className="flex justify-between text-[9px] font-bold uppercase tracking-wider mt-0.5 px-1">
+          <span className="text-rose-600">← Need Improvement (0–40%)</span>
+          <span className="text-emerald-700">41–100% Stacked →</span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Reusable exact diverging 4-band bar centered at 50% (0% origin)
+const DivergingBarTrack: React.FC<{ row: SubjectScaleRow; height: number }> = ({
+  row,
+  height,
+}) => {
+  // Left half = 0..50% of track width maps to 100..0% of students below 40
+  const leftWidth = Math.min(50, (row.below40Pct / 100) * 50);
+  // Right half = 50..100% of track width maps to 0..100% stacked Adequate + Good + Excellent
+  const adeqWidth = (row.adequatePct / 100) * 50;
+  const goodWidth = (row.goodPct / 100) * 50;
+  const excWidth = (row.excellentPct / 100) * 50;
+
+  return (
+    <div className="relative w-full" style={{ height }}>
+      {/* Left of 0: 0–40% Need Improvement */}
+      <div
+        className="absolute top-0 bottom-0 border border-slate-900/20"
+        style={{
+          right: '50%',
+          width: `${leftWidth}%`,
+          backgroundColor: BAND_COLORS.needImp,
+        }}
+      />
+      {/* Right of 0: 41–60% Adequate -> 61–80% Good -> 81–100% Excellent */}
+      <div
+        className="absolute top-0 bottom-0 flex"
+        style={{ left: '50%', width: `${adeqWidth + goodWidth + excWidth}%` }}
+      >
+        {adeqWidth > 0 && (
+          <div
+            className="h-full border-y border-r border-slate-900/15"
+            style={{ width: `${(adeqWidth / (adeqWidth + goodWidth + excWidth)) * 100}%`, backgroundColor: BAND_COLORS.adequate }}
+          />
+        )}
+        {goodWidth > 0 && (
+          <div
+            className="h-full border-y border-r border-slate-900/15"
+            style={{ width: `${(goodWidth / (adeqWidth + goodWidth + excWidth)) * 100}%`, backgroundColor: BAND_COLORS.good }}
+          />
+        )}
+        {excWidth > 0 && (
+          <div
+            className="h-full border-y border-r border-slate-900/15"
+            style={{ width: `${(excWidth / (adeqWidth + goodWidth + excWidth)) * 100}%`, backgroundColor: BAND_COLORS.excellent }}
+          />
+        )}
+      </div>
+    </div>
+  );
+};
+
+// Reusable clean Growth Lollipop rows (0% origin)
+const GrowthLollipopList: React.FC<{
+  rows: { school: School; rank: number }[];
+  pinnedIds: string[];
+  onTogglePin: (id: string) => void;
+}> = ({ rows, pinnedIds, onTogglePin }) => {
+  const min = -6;
+  const max = 12;
+  const originPct = ((0 - min) / (max - min)) * 100;
 
   return (
     <div className="space-y-1.5">
-      {/* Header alignment row */}
       <div className="hidden md:grid grid-cols-12 items-center gap-3 px-3 pb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
         <div className="col-span-4">Rank &amp; Campus</div>
         <div className="col-span-5 relative h-4">
-          <span
-            className="absolute -translate-x-1/2 text-[#0f172a] font-extrabold whitespace-nowrap"
-            style={{ left: `${originPct}%` }}
-          >
-            {originLabel}
+          <span className="absolute -translate-x-1/2 text-[#0f172a] font-extrabold whitespace-nowrap" style={{ left: `${originPct}%` }}>
+            0% Origin
           </span>
         </div>
-        <div className="col-span-1 text-right">Value</div>
+        <div className="col-span-1 text-right">Growth</div>
         <div className="col-span-2 text-center">Status</div>
       </div>
 
-      {rows.map((row) => {
-        const clamped = Math.max(min, Math.min(max, row.value));
+      {rows.map(({ school, rank }) => {
+        const val = school.yoyGrowth;
+        const pos = val >= 0;
+        const flat = val >= -1 && val <= 1;
+        const color = flat ? '#64748b' : pos ? '#10b981' : '#ef4444';
+        const clamped = Math.max(min, Math.min(max, val));
         const valPct = ((clamped - min) / (max - min)) * 100;
         const leftPct = Math.min(originPct, valPct);
         const widthPct = Math.max(0.8, Math.abs(valPct - originPct));
-        const pinned = pinnedIds.includes(row.school.id);
-        const delta = round1(row.value - origin);
+        const pinned = pinnedIds.includes(school.id);
 
         return (
           <div
-            key={row.school.id}
-            onClick={() => onTogglePin(row.school.id)}
+            key={school.id}
+            onClick={() => onTogglePin(school.id)}
             className={`grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-3 px-3 py-2.5 rounded-xl border transition-all cursor-pointer ${
-              pinned
-                ? 'bg-orange-50/60 border-[#f97316]'
-                : 'bg-white border-slate-100 hover:border-blue-200 hover:bg-slate-50/70'
+              pinned ? 'bg-orange-50/60 border-[#f97316]' : 'bg-white border-slate-100 hover:border-blue-200 hover:bg-slate-50/70'
             }`}
           >
-            {/* Campus */}
             <div className="md:col-span-4 flex items-center gap-2.5 min-w-0">
               <div className="shrink-0 text-slate-400">
-                {pinned ? (
-                  <CheckSquare className="w-4 h-4 text-[#f97316]" />
-                ) : (
-                  <Square className="w-4 h-4" />
-                )}
+                {pinned ? <CheckSquare className="w-4 h-4 text-[#f97316]" /> : <Square className="w-4 h-4" />}
               </div>
-              <span className="text-xs font-extrabold text-slate-500 w-9 shrink-0">
-                #{row.rank}
-              </span>
+              <span className="text-xs font-extrabold text-slate-500 w-9 shrink-0">#{rank}</span>
               <div className="min-w-0 flex-1">
                 <div className="text-[12.5px] font-bold text-slate-900 truncate">
-                  {row.school.city}
-                  <span className="font-normal text-slate-500"> · {row.school.stateName}</span>
+                  {school.city} <span className="font-normal text-slate-500">· {school.stateName}</span>
                 </div>
                 <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: ZONE_COLORS[row.school.zone] }}
-                  />
-                  <span>{row.school.zone} Zone · {row.school.board}</span>
+                  <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: ZONE_COLORS[school.zone] }} />
+                  <span>{school.zone} Zone · {school.board}</span>
                 </div>
               </div>
             </div>
 
-            {/* Clean Diverging Lollipop Track */}
             <div className="md:col-span-5 relative h-6 flex items-center">
               <div className="w-full h-2.5 rounded-full bg-slate-100 relative overflow-hidden">
-                {/* Left danger backdrop */}
-                <div
-                  className="absolute top-0 bottom-0 left-0 bg-rose-50"
-                  style={{ width: `${originPct}%` }}
-                />
-                {/* Bar stem from origin */}
-                <div
-                  className="absolute top-0 bottom-0 rounded-full transition-all"
-                  style={{
-                    left: `${leftPct}%`,
-                    width: `${widthPct}%`,
-                    backgroundColor: row.color,
-                  }}
-                />
+                <div className="absolute top-0 bottom-0 left-0 bg-rose-50" style={{ width: `${originPct}%` }} />
+                <div className="absolute top-0 bottom-0 rounded-full" style={{ left: `${leftPct}%`, width: `${widthPct}%`, backgroundColor: color }} />
               </div>
-              {/* Origin Divider Tick */}
-              <div
-                className="absolute top-0 bottom-0 w-[2px] bg-slate-900/80 z-10"
-                style={{ left: `${originPct}%` }}
-              />
-              {/* Lollipop Head Dot */}
-              <div
-                className="absolute w-3.5 h-3.5 rounded-full border-2 border-white shadow-sm -translate-x-1/2 z-20"
-                style={{ left: `${valPct}%`, backgroundColor: row.color }}
-                title={`${delta >= 0 ? '+' : ''}${delta}${row.unit} vs ${originLabel}`}
-              />
+              <div className="absolute top-0 bottom-0 w-[2px] bg-slate-900/80 z-10" style={{ left: `${originPct}%` }} />
+              <div className="absolute w-3.5 h-3.5 rounded-full border-2 border-white shadow-sm -translate-x-1/2 z-20" style={{ left: `${valPct}%`, backgroundColor: color }} />
             </div>
 
-            {/* Exact Value */}
-            <div className="md:col-span-1 text-left md:text-right">
-              <div className="text-[13px] font-extrabold text-slate-900">
-                {row.showSign && row.value > 0 ? `+${row.value}` : row.value}
-                {row.unit}
-              </div>
-              {!row.showSign && (
-                <div className={`text-[10px] font-bold ${delta < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                  {delta >= 0 ? '+' : ''}{delta}
-                </div>
-              )}
+            <div className="md:col-span-1 text-left md:text-right text-[13px] font-extrabold text-slate-900">
+              {val > 0 ? `+${val}%` : `${val}%`}
             </div>
 
-            {/* Status Pill */}
             <div className="md:col-span-2 flex md:justify-center">
               <span
-                className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border whitespace-nowrap"
+                className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border"
                 style={{
-                  backgroundColor: row.tagBg,
-                  color: row.tagText,
-                  borderColor: row.tagBorder,
+                  backgroundColor: flat ? '#f1f5f9' : pos ? '#ecfdf5' : '#fef2f2',
+                  color: flat ? '#475569' : pos ? '#047857' : '#b91c1c',
+                  borderColor: flat ? '#cbd5e1' : pos ? '#a7f3d0' : '#fecaca',
                 }}
               >
-                {row.tag}
+                {flat ? 'Flat' : pos ? 'Growing' : 'Declining'}
               </span>
             </div>
           </div>

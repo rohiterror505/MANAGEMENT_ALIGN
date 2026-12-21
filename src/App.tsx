@@ -7,7 +7,6 @@ import { AlignLogo } from './components/AlignLogo';
 import { ExecutiveOverview } from './components/ExecutiveOverview';
 import { IndiaMapExplorer } from './components/IndiaMapExplorer';
 import { BalanceMatrixView } from './components/BalanceMatrixView';
-import { CommonSubjectScaleView } from './components/CommonSubjectScaleView';
 import { ThresholdGrowthView } from './components/ThresholdGrowthView';
 import { CoreCompetencyView } from './components/CoreCompetencyView';
 import { CompareView } from './components/CompareView';
@@ -130,14 +129,6 @@ export function App() {
 
           {activeView === 'matrix' && (
             <BalanceMatrixView
-              schools={SCHOOLS}
-              pinnedIds={pinnedIds}
-              onTogglePin={handleTogglePin}
-            />
-          )}
-
-          {activeView === 'subjects' && (
-            <CommonSubjectScaleView
               schools={SCHOOLS}
               pinnedIds={pinnedIds}
               onTogglePin={handleTogglePin}
