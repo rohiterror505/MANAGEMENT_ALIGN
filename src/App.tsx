@@ -94,8 +94,8 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Show global Grade/Subject/Zone bar on every academic comparison view
-  const showGlobalScopeBar = activeView !== 'competency';
+  // Show global Grade/Subject/Zone bar on every management view
+  const showGlobalScopeBar = true;
 
   return (
     <div className="min-h-screen bg-[#f4f7fb] text-slate-900 flex">
@@ -221,7 +221,14 @@ export function App() {
             />
           )}
 
-          {activeView === 'competency' && <CoreCompetencyView schools={SCHOOLS} />}
+          {activeView === 'competency' && (
+            <CoreCompetencyView
+              schools={scopedResult.allScoped}
+              selectedGrade={scope.grade}
+              selectedSubjects={scope.subjects}
+              scopeLabel={scopedResult.scopeLabel}
+            />
+          )}
 
           {activeView === 'compare' && (
             <CompareView

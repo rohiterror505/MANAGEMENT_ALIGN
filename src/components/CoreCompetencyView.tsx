@@ -23,24 +23,20 @@ import {
   Brain,
   Users,
 } from 'lucide-react';
-import { BloomStageScores, School, Zone } from '../types/school';
+import { BloomStageScores, GradeKey, School, Zone } from '../types/school';
 import { COMPARE_COLORS, SKILL_DEPTH_COLORS, ZONE_COLORS } from '../data/benchmarks';
-import { round1, ZONES } from '../utils/analytics';
+import { avg, round1, ZONES } from '../utils/analytics';
 import { ViewTabs } from './ViewTabs';
 
 type CompTab = 'compare' | 'table' | 'insights';
-type StageKey = 'grade3' | 'grade6' | 'grade9';
 type SortKey = 'hots' | 'lots' | 'remember' | 'understand' | 'apply' | 'analyze' | 'evaluate' | 'create';
 
 interface CoreCompetencyViewProps {
   schools: School[];
+  selectedGrade: GradeKey;
+  selectedSubjects: string[];
+  scopeLabel: string;
 }
-
-const STAGE_META: Record<StageKey, { short: string; label: string }> = {
-  grade3: { short: 'Grade 3', label: 'Foundational (Grade 3)' },
-  grade6: { short: 'Grade 6', label: 'Preparatory (Grade 6)' },
-  grade9: { short: 'Grade 9', label: 'Middle (Grade 9)' },
-};
 
 const BLOOM_LEVELS: {
   key: keyof BloomStageScores;
@@ -56,6 +52,99 @@ const BLOOM_LEVELS: {
   { key: 'create', label: 'Create', tier: 'HOTS', desc: 'Produce original solutions' },
 ];
 
+// Realistic Bloom's cognitive lean per subject (applied relative to the student-weighted subject avg)
+const SUBJECT_BLOOM_OFFSETS: Record<string, BloomStageScores> = {
+  Mathematics: { remember: 6, understand: 4, apply: 5, analyze: 3, evaluate: -3, create: -6 },
+  Physics: { remember: 5, understand: 3, apply: 5, analyze: 4, evaluate: -2, create: -5 },
+  Chemistry: { remember: 8, understand: 5, apply: 2, analyze: 1, evaluate: -4, create: -7 },
+  Science: { remember: 7, understand: 5, apply: 3, analyze: 2, evaluate: -3, create: -6 },
+  Biology: { remember: 10, understand: 7, apply: 1, analyze: -1, evaluate: -5, create: -8 },
+  English: { remember: 6, understand: 8, apply: 0, analyze: 1, evaluate: 2, create: 1 },
+  Hindi: { remember: 8, understand: 7, apply: -1, analyze: -1, evaluate: 0, create: -2 },
+  'Social Studies': { remember: 9, understand: 6, apply: -2, analyze: 2, evaluate: 1, create: -4 },
+  'Computer Science': { remember: 5, understand: 4, apply: 6, analyze: 4, evaluate: 0, create: 3 },
+};
+
+const DEFAULT_OFFSETS: BloomStageScores = {
+  remember: 7,
+  understand: 5,
+  apply: 1,
+  analyze: -1,
+  evaluate: -4,
+  create: -7,
+};
+
+function clampScore(v: number): number {
+  return Math.max(15, Math.min(99, Math.round(v)));
+}
+
+// Compute each school's Bloom's Taxonomy profile dynamically for the selected Class & Common Subjects
+function computeScopedBloomScores(
+  school: School,
+  grade: GradeKey,
+  subjects: string[]
+): BloomStageScores {
+  const gradeMap = school.subjectStats[grade] ?? {};
+  const activeSubjects = subjects.length ? subjects : Object.keys(gradeMap);
+
+  let assessedSum = 0;
+  let weightedAvgSum = 0;
+  const offsetTotals: BloomStageScores = {
+    remember: 0,
+    understand: 0,
+    apply: 0,
+    analyze: 0,
+    evaluate: 0,
+    create: 0,
+  };
+
+  for (const subj of activeSubjects) {
+    const st = gradeMap[subj];
+    if (!st || st.assessed <= 0) continue;
+    const off = SUBJECT_BLOOM_OFFSETS[subj] ?? DEFAULT_OFFSETS;
+    assessedSum += st.assessed;
+    weightedAvgSum += st.avgScore * st.assessed;
+    offsetTotals.remember += off.remember * st.assessed;
+    offsetTotals.understand += off.understand * st.assessed;
+    offsetTotals.apply += off.apply * st.assessed;
+    offsetTotals.analyze += off.analyze * st.assessed;
+    offsetTotals.evaluate += off.evaluate * st.assessed;
+    offsetTotals.create += off.create * st.assessed;
+  }
+
+  const baseStage =
+    grade === 'Class 6' || grade === 'Class 7'
+      ? school.coreCompetency.grade6
+      : school.coreCompetency.grade9;
+
+  if (assessedSum === 0) return baseStage;
+
+  const subjectAvg = weightedAvgSum / assessedSum;
+  const stageMean = avg([
+    baseStage.remember,
+    baseStage.understand,
+    baseStage.apply,
+    baseStage.analyze,
+    baseStage.evaluate,
+    baseStage.create,
+  ]);
+
+  const shape = (key: keyof BloomStageScores) => {
+    const schoolBias = (baseStage[key] - stageMean) * 0.45;
+    const subjectBias = offsetTotals[key] / assessedSum;
+    return clampScore(subjectAvg + schoolBias + subjectBias);
+  };
+
+  return {
+    remember: shape('remember'),
+    understand: shape('understand'),
+    apply: shape('apply'),
+    analyze: shape('analyze'),
+    evaluate: shape('evaluate'),
+    create: shape('create'),
+  };
+}
+
 function computeLotsHots(b: BloomStageScores) {
   const lots = round1((b.remember + b.understand) / 2);
   const hots = round1((b.apply + b.analyze + b.evaluate + b.create) / 4);
@@ -69,24 +158,35 @@ function getScoreBadgeStyle(val: number): React.CSSProperties {
   return { backgroundColor: '#fee2e2', color: '#991b1b' };
 }
 
-export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools }) => {
+export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({
+  schools,
+  selectedGrade,
+  selectedSubjects,
+  scopeLabel,
+}) => {
   const [activeTab, setActiveTab] = useState<CompTab>('compare');
-  const [stage, setStage] = useState<StageKey>('grade6');
   const [zoneFilter, setZoneFilter] = useState<Zone | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('hots');
   const [sortAsc, setSortAsc] = useState(false);
 
-  // Default selection: 1 top school from each of the 4 zones for immediate side-by-side comparison
+  // Dynamically computed Bloom's profile map for the active (Class, Subjects) scope
+  const bloomBySchoolId = useMemo(() => {
+    const map = new Map<string, { scores: BloomStageScores; lots: number; hots: number; drop: number }>();
+    for (const s of schools) {
+      const scores = computeScopedBloomScores(s, selectedGrade, selectedSubjects);
+      const { lots, hots, drop } = computeLotsHots(scores);
+      map.set(s.id, { scores, lots, hots, drop });
+    }
+    return map;
+  }, [schools, selectedGrade, selectedSubjects]);
+
+  // Default selection: 1 top school from each of the 4 zones
   const [selectedIds, setSelectedIds] = useState<string[]>(() => {
     return ZONES.map((z) => {
       const top = [...schools]
         .filter((s) => s.zone === z)
-        .sort((a, b) => {
-          const ha = computeLotsHots(a.coreCompetency.grade6).hots;
-          const hb = computeLotsHots(b.coreCompetency.grade6).hots;
-          return hb - ha;
-        })[0];
+        .sort((a, b) => b.academicScore - a.academicScore)[0];
       return top?.id;
     }).filter(Boolean) as string[];
   });
@@ -115,7 +215,11 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
     const ids = ZONES.map((z) => {
       const top = [...schools]
         .filter((s) => s.zone === z)
-        .sort((a, b) => computeLotsHots(b.coreCompetency[stage]).hots - computeLotsHots(a.coreCompetency[stage]).hots)[0];
+        .sort(
+          (a, b) =>
+            (bloomBySchoolId.get(b.id)?.hots ?? 0) -
+            (bloomBySchoolId.get(a.id)?.hots ?? 0)
+        )[0];
       return top?.id;
     }).filter(Boolean) as string[];
     setSelectedIds(ids);
@@ -123,14 +227,18 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
 
   const loadTopVsBottom = () => {
     const sorted = [...schools].sort(
-      (a, b) => computeLotsHots(b.coreCompetency[stage]).hots - computeLotsHots(a.coreCompetency[stage]).hots
+      (a, b) =>
+        (bloomBySchoolId.get(b.id)?.hots ?? 0) -
+        (bloomBySchoolId.get(a.id)?.hots ?? 0)
     );
     setSelectedIds([sorted[0].id, sorted[1].id, sorted[sorted.length - 1].id].filter(Boolean));
   };
 
   const loadClosePeers = () => {
     const sorted = [...schools].sort(
-      (a, b) => computeLotsHots(b.coreCompetency[stage]).hots - computeLotsHots(a.coreCompetency[stage]).hots
+      (a, b) =>
+        (bloomBySchoolId.get(b.id)?.hots ?? 0) -
+        (bloomBySchoolId.get(a.id)?.hots ?? 0)
     );
     const mid = Math.floor(sorted.length / 2);
     setSelectedIds(sorted.slice(mid - 1, mid + 2).map((s) => s.id));
@@ -144,11 +252,11 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
         tier: lvl.tier,
       };
       selectedSchools.forEach((s) => {
-        row[s.id] = s.coreCompetency[stage][lvl.key];
+        row[s.id] = bloomBySchoolId.get(s.id)?.scores[lvl.key] ?? 0;
       });
       return row;
     });
-  }, [selectedSchools, stage]);
+  }, [selectedSchools, bloomBySchoolId]);
 
   // All-school sortable competency table
   const tableRows = useMemo(() => {
@@ -164,9 +272,8 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
           s.code.toLowerCase().includes(q)
       )
       .map((s) => {
-        const scores = s.coreCompetency[stage];
-        const { lots, hots, drop } = computeLotsHots(scores);
-        return { school: s, scores, lots, hots, drop };
+        const entry = bloomBySchoolId.get(s.id)!;
+        return { school: s, ...entry };
       });
 
     list.sort((a, b) => {
@@ -176,17 +283,17 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
     });
 
     return list;
-  }, [schools, stage, zoneFilter, searchQuery, sortBy, sortAsc]);
+  }, [schools, bloomBySchoolId, zoneFilter, searchQuery, sortBy, sortAsc]);
 
   const addableSchools = useMemo(() => {
     return schools
       .filter((s) => !selectedIds.includes(s.id))
       .sort(
         (a, b) =>
-          computeLotsHots(b.coreCompetency[stage]).hots -
-          computeLotsHots(a.coreCompetency[stage]).hots
+          (bloomBySchoolId.get(b.id)?.hots ?? 0) -
+          (bloomBySchoolId.get(a.id)?.hots ?? 0)
       );
-  }, [schools, selectedIds, stage]);
+  }, [schools, selectedIds, bloomBySchoolId]);
 
   // Strictly comparison-driven insights between the selected schools
   const comparisonInsights = useMemo(() => {
@@ -194,7 +301,6 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
       return [
         {
           icon: <Users className="w-4 h-4 text-[#114b9e]" />,
-          tone: 'blue',
           title: 'Select at least 2 schools to compare',
           detail:
             'Add schools from the selector above or click “Zone Toppers (4)” to generate direct Bloom’s competency comparisons.',
@@ -202,18 +308,16 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
       ];
     }
 
-    const stats = selectedSchools.map((s) => {
-      const b = s.coreCompetency[stage];
-      const { lots, hots, drop } = computeLotsHots(b);
-      return { school: s, scores: b, lots, hots, drop };
-    });
+    const stats = selectedSchools.map((s) => ({
+      school: s,
+      ...bloomBySchoolId.get(s.id)!,
+    }));
 
     const sortedHots = [...stats].sort((a, b) => b.hots - a.hots);
     const leader = sortedHots[0];
     const lowest = sortedHots[sortedHots.length - 1];
     const hotsGap = round1(leader.hots - lowest.hots);
 
-    // Biggest single-level gap among selected schools
     let widestLevel = { label: 'Apply', gap: 0, highCity: '', highVal: 0, lowCity: '', lowVal: 0 };
     for (const lvl of BLOOM_LEVELS) {
       const byLvl = [...stats].sort((a, b) => b.scores[lvl.key] - a.scores[lvl.key]);
@@ -230,39 +334,32 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
       }
     }
 
-    // Steepest LOTS -> HOTS drop
     const steepestDrop = [...stats].sort((a, b) => b.drop - a.drop)[0];
-
-    // Most balanced (smallest LOTS -> HOTS drop)
     const mostBalanced = [...stats].sort((a, b) => a.drop - b.drop)[0];
 
     return [
       {
         icon: <TrendingUp className="w-4 h-4 text-emerald-700" />,
-        tone: 'emerald',
         title: `Highest HOTS Leader: ${leader.school.city} (${leader.hots}%)`,
-        detail: `${leader.school.city} leads the selected group in Apply–Create mastery, ahead of ${lowest.school.city} (${lowest.hots}%) by ${hotsGap} percentage points.`,
+        detail: `For ${scopeLabel}, ${leader.school.city} leads the selected group in Apply–Create mastery, ahead of ${lowest.school.city} (${lowest.hots}%) by ${hotsGap} percentage points.`,
       },
       {
         icon: <Brain className="w-4 h-4 text-violet-700" />,
-        tone: 'violet',
         title: `Widest Competency Gap: ${widestLevel.label} (${widestLevel.gap}%)`,
         detail: `${widestLevel.highCity} (${widestLevel.highVal}%) outperforms ${widestLevel.lowCity} (${widestLevel.lowVal}%) most strongly on ${widestLevel.label} skills.`,
       },
       {
         icon: <AlertTriangle className="w-4 h-4 text-amber-700" />,
-        tone: 'amber',
         title: `Steepest LOTS → HOTS Drop: ${steepestDrop.school.city} (−${steepestDrop.drop}%)`,
-        detail: `Recall & Understanding (${steepestDrop.lots}%) are much stronger than Applied Reasoning (${steepestDrop.hots}%). Prioritize Evaluate & Create question practice here.`,
+        detail: `Recall & Understanding (${steepestDrop.lots}%) outpace Applied Reasoning (${steepestDrop.hots}%). Prioritize Evaluate & Create question practice here.`,
       },
       {
         icon: <Sparkles className="w-4 h-4 text-[#114b9e]" />,
-        tone: 'blue',
         title: `Peer Coaching Match: ${mostBalanced.school.city} → ${steepestDrop.school.city}`,
         detail: `${mostBalanced.school.city} has the tightest LOTS → HOTS transition (−${mostBalanced.drop}% drop), making it the best mentor model for ${steepestDrop.school.city}.`,
       },
     ];
-  }, [selectedSchools, stage]);
+  }, [selectedSchools, bloomBySchoolId, scopeLabel]);
 
   const handleSort = (col: SortKey) => {
     if (sortBy === col) setSortAsc(!sortAsc);
@@ -278,7 +375,8 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
       'School Name',
       'City',
       'Zone',
-      'Stage',
+      'Class',
+      'Subjects',
       'Remember %',
       'Understand %',
       'Apply %',
@@ -294,7 +392,8 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
       `"${r.school.name}"`,
       r.school.city,
       r.school.zone,
-      STAGE_META[stage].short,
+      selectedGrade,
+      `"${selectedSubjects.join(' | ')}"`,
       r.scores.remember,
       r.scores.understand,
       r.scores.apply,
@@ -310,44 +409,26 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `align-blooms-school-comparison-${stage}.csv`;
+    a.download = `align-blooms-${selectedGrade.toLowerCase().replace(/\s+/g, '-')}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   return (
     <div className="space-y-4">
-      {/* Header + Stage Switcher */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-        <div>
-          <h1 className="text-[22px] font-bold text-[#114b9e] tracking-tight flex items-center gap-2">
-            <Award className="w-6 h-6 text-[#f97316]" />
-            Core Competency — School Comparison
-          </h1>
-          <p className="text-[13px] text-slate-500 mt-0.5">
-            Compare up to 4 schools side-by-side across Bloom’s Taxonomy levels (<b>Remember → Create</b>)
-          </p>
-        </div>
-
-        <div className="inline-flex bg-white border border-slate-200 rounded-xl p-1 shadow-xs self-start lg:self-auto">
-          {(['grade3', 'grade6', 'grade9'] as StageKey[]).map((st) => (
-            <button
-              key={st}
-              onClick={() => setStage(st)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
-                stage === st
-                  ? 'bg-[#114b9e] text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-blue-50 hover:text-[#114b9e]'
-              }`}
-            >
-              {STAGE_META[st].short}
-            </button>
-          ))}
-        </div>
+      {/* Header */}
+      <div>
+        <h1 className="text-[22px] font-bold text-[#114b9e] tracking-tight flex items-center gap-2">
+          <Award className="w-6 h-6 text-[#f97316]" />
+          Core Competency — School Comparison
+        </h1>
+        <p className="text-[13px] text-slate-500 mt-0.5">
+          Scientifically scoped to <b className="text-slate-800">{scopeLabel}</b> — compare up to 4 schools across Bloom’s Taxonomy levels (<b>Remember → Create</b>)
+        </p>
       </div>
 
       {/* Selected Schools Bar + Quick Presets */}
-      <div className="card-surface p-3.5 space-y-2.5">
+      <div className="card-surface p-3.5">
         <div className="flex flex-wrap items-center gap-2">
           {selectedSchools.map((s, idx) => (
             <div
@@ -385,7 +466,7 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
                 <option value="">Add school ({selectedSchools.length}/4)...</option>
                 {addableSchools.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.city} · {s.zone} (HOTS {computeLotsHots(s.coreCompetency[stage]).hots}%)
+                    {s.city} · {s.zone} (HOTS {bloomBySchoolId.get(s.id)?.hots ?? 0}%)
                   </option>
                 ))}
               </select>
@@ -426,9 +507,7 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
         ]}
       />
 
-      {/* ================================================================
-          TAB 1: DIRECT SCHOOL-TO-SCHOOL BLOOM'S COMPARISON CHART
-          ================================================================ */}
+      {/* TAB 1: DIRECT SCHOOL-TO-SCHOOL BLOOM'S COMPARISON CHART */}
       {activeTab === 'compare' && (
         <div className="space-y-4">
           {selectedSchools.length === 0 ? (
@@ -450,7 +529,7 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
               <div className="card-surface p-5">
                 <div className="mb-3">
                   <h2 className="text-[15.5px] font-bold text-[#114b9e]">
-                    {STAGE_META[stage].label} — School Competency Comparison
+                    {scopeLabel} — School Competency Comparison
                   </h2>
                   <p className="text-xs text-slate-500">
                     Direct side-by-side mastery (%) across all 6 Bloom’s Taxonomy competency levels
@@ -512,7 +591,7 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
               {/* Per-School LOTS vs HOTS Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
                 {selectedSchools.map((s, idx) => {
-                  const { lots, hots, drop } = computeLotsHots(s.coreCompetency[stage]);
+                  const entry = bloomBySchoolId.get(s.id)!;
                   const accent = COMPARE_COLORS[idx % COMPARE_COLORS.length];
                   return (
                     <div
@@ -532,15 +611,15 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
                       <div className="grid grid-cols-3 gap-2 mt-3 text-center">
                         <div className="rounded-lg bg-amber-50/70 py-2 px-1">
                           <div className="text-[9.5px] font-bold text-amber-700 uppercase">LOTS</div>
-                          <div className="text-[15px] font-extrabold text-slate-900">{lots}%</div>
+                          <div className="text-[15px] font-extrabold text-slate-900">{entry.lots}%</div>
                         </div>
                         <div className="rounded-lg bg-violet-50/70 py-2 px-1">
                           <div className="text-[9.5px] font-bold text-violet-700 uppercase">HOTS</div>
-                          <div className="text-[15px] font-extrabold text-slate-900">{hots}%</div>
+                          <div className="text-[15px] font-extrabold text-slate-900">{entry.hots}%</div>
                         </div>
                         <div className="rounded-lg bg-slate-50 py-2 px-1">
                           <div className="text-[9.5px] font-bold text-slate-500 uppercase">Drop</div>
-                          <div className="text-[15px] font-extrabold text-rose-600">−{drop}%</div>
+                          <div className="text-[15px] font-extrabold text-rose-600">−{entry.drop}%</div>
                         </div>
                       </div>
                     </div>
@@ -552,15 +631,13 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
         </div>
       )}
 
-      {/* ================================================================
-          TAB 2: ALL-SCHOOLS BLOOM'S COMPETENCY TABLE (CLICK TO COMPARE)
-          ================================================================ */}
+      {/* TAB 2: ALL-SCHOOLS BLOOM'S COMPETENCY TABLE */}
       {activeTab === 'table' && (
         <div className="card-surface p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
             <div>
               <h2 className="text-[15px] font-bold text-[#114b9e]">
-                {STAGE_META[stage].label} — All Schools Competency Matrix
+                {scopeLabel} — All Schools Competency Matrix
               </h2>
               <p className="text-xs text-slate-500">
                 Tick up to 4 schools to compare directly in the chart
@@ -687,9 +764,7 @@ export const CoreCompetencyView: React.FC<CoreCompetencyViewProps> = ({ schools 
         </div>
       )}
 
-      {/* ================================================================
-          TAB 3: DIRECT SCHOOL COMPARISON INSIGHTS
-          ================================================================ */}
+      {/* TAB 3: DIRECT SCHOOL COMPARISON INSIGHTS */}
       {activeTab === 'insights' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {comparisonInsights.map((ins, i) => (
