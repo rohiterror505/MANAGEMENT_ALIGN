@@ -2,8 +2,7 @@ import React from 'react';
 import {
   LayoutGrid,
   Map as MapIcon,
-  ScatterChart,
-  SlidersHorizontal,
+  BookOpen,
   Award,
   GitCompareArrows,
   PanelLeftClose,
@@ -31,10 +30,9 @@ const NAV_ITEMS: {
   badge?: string;
 }[] = [
   { id: 'overview', label: 'Executive Overview', icon: LayoutGrid },
+  { id: 'marks', label: 'Marks-Wise Analysis', icon: BookOpen },
+  { id: 'competency', label: 'Competency-Wise', icon: Award },
   { id: 'map', label: 'India Map Explorer', icon: MapIcon, badge: '160' },
-  { id: 'matrix', label: 'Balance Matrix', icon: ScatterChart },
-  { id: 'threshold', label: 'Threshold & Growth', icon: SlidersHorizontal },
-  { id: 'competency', label: 'Core Competency', icon: Award },
   { id: 'compare', label: 'Compare Schools', icon: GitCompareArrows },
 ];
 

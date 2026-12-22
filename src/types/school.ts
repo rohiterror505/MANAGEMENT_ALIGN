@@ -109,8 +109,7 @@ export interface School {
 
 export type ActiveView =
   | 'overview'
-  | 'map'
-  | 'matrix'
-  | 'threshold'
+  | 'marks'
   | 'competency'
+  | 'map'
   | 'compare';

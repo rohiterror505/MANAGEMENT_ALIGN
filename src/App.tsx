@@ -9,14 +9,13 @@ import { AlignLogo } from './components/AlignLogo';
 import { ScientificScopeBar } from './components/ScientificScopeBar';
 import { ExecutiveOverview } from './components/ExecutiveOverview';
 import { IndiaMapExplorer } from './components/IndiaMapExplorer';
-import { BalanceMatrixView } from './components/BalanceMatrixView';
-import { ThresholdGrowthView } from './components/ThresholdGrowthView';
-import { CoreCompetencyView } from './components/CoreCompetencyView';
+import { MarksWiseView } from './components/MarksWiseView';
+import { CompetencyWiseView } from './components/CompetencyWiseView';
 import { CompareView } from './components/CompareView';
 import { CompareTray } from './components/CompareTray';
 
 export function App() {
-  const [activeView, setActiveView] = useState<ActiveView>('overview');
+  const [activeView, setActiveView] = useState<ActiveView>('marks');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [pinnedIds, setPinnedIds] = useState<string[]>([]);
@@ -94,8 +93,8 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Show global Grade/Subject/Zone bar on every management view
-  const showGlobalScopeBar = true;
+  // Marks-Wise, Competency-Wise, Map & Compare have their own 5-Stage (1-2, 3-5, 6-8, 9-10, 11-12) controls
+  const showGlobalScopeBar = activeView === 'overview';
 
   return (
     <div className="min-h-screen bg-[#f4f7fb] text-slate-900 flex">
@@ -195,38 +194,23 @@ export function App() {
             />
           )}
 
-          {activeView === 'matrix' && (
-            <BalanceMatrixView
-              schools={scopedResult.filteredScoped}
-              scopeLabel={scopedResult.scopeLabel}
-              groupAvgAcademic={scopedResult.groupAvgAcademic}
-              groupAvgCoCurricular={scopedResult.groupAvgCoCurricular}
-              pinnedIds={pinnedIds}
-              onTogglePin={handleTogglePin}
-            />
-          )}
-
-          {activeView === 'threshold' && (
-            <ThresholdGrowthView
-              rawSchools={SCHOOLS}
-              scopedSchools={scopedResult.filteredScoped}
-              globalGrade={scope.grade}
-              globalSubjects={scope.subjects}
+          {activeView === 'marks' && (
+            <MarksWiseView
+              allSchools={SCHOOLS}
               zoneFilter={scope.zone}
-              onChangeGrade={handleChangeGrade}
-              onToggleSubject={handleToggleSubject}
-              onSelectAllCommon={handleSelectAllCommon}
+              onChangeZone={handleChangeZone}
               pinnedIds={pinnedIds}
               onTogglePin={handleTogglePin}
             />
           )}
 
           {activeView === 'competency' && (
-            <CoreCompetencyView
-              schools={scopedResult.allScoped}
-              selectedGrade={scope.grade}
-              selectedSubjects={scope.subjects}
-              scopeLabel={scopedResult.scopeLabel}
+            <CompetencyWiseView
+              allSchools={SCHOOLS}
+              zoneFilter={scope.zone}
+              onChangeZone={handleChangeZone}
+              pinnedIds={pinnedIds}
+              onTogglePin={handleTogglePin}
             />
           )}
 
