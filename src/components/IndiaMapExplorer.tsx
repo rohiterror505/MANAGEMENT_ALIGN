@@ -258,7 +258,14 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
             </button>
           </div>
 
-          <select value={metric} onChange={(e) => setMetric(e.target.value as MapMetric)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700">
+          <select
+            value={metric}
+            onChange={(e) => {
+              setMetric(e.target.value as MapMetric);
+              if (activeTab === 'map' && colorMode === 'zone') setColorMode('heatmap');
+            }}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+          >
             {METRIC_OPTIONS.map((m) => <option key={m.id} value={m.id}>Metric: {m.label}</option>)}
           </select>
 
