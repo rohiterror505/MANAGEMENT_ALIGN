@@ -139,6 +139,44 @@ export function getSchoolCompetencyScore(
   return round1(clamp(subjRes.avgScore + offset + h + hotsFactor, 18, 98));
 }
 
+// Compute a school's 4-band student split (%) for one exact competency code (matching Marks-Wise 4-band logic)
+export function getSchoolCompetencyBands(
+  school: School,
+  stage: LearningStage,
+  subject: StageSubjectMeta,
+  competencyCode: string
+): {
+  score: number;
+  assessed: number;
+  below40Count: number;
+  below40Pct: number;
+  adequatePct: number;
+  goodPct: number;
+  excellentPct: number;
+} {
+  const subjRes = getSchoolStageSubjectResult(school, stage, subject, 'All');
+  const score = getSchoolCompetencyScore(school, stage, subject, competencyCode);
+  const h = hashStr(`${school.id}-${stage.id}-${subject.id}-${competencyCode}-bands`);
+
+  const below40Pct = round1(clamp((70 - score) * 0.98 + (h - 0.5) * 7, 1, 68));
+  const below40Count = Math.round((subjRes.assessed * below40Pct) / 100);
+  const rem = 100 - below40Pct;
+  const excShare = clamp((score - 44) / 54, 0.06, 0.68);
+  const excellentPct = round1(rem * excShare * 0.62);
+  const goodPct = round1(rem * clamp(0.38 + (score - 55) * 0.004, 0.25, 0.52));
+  const adequatePct = round1(Math.max(0, rem - excellentPct - goodPct));
+
+  return {
+    score,
+    assessed: subjRes.assessed,
+    below40Count,
+    below40Pct,
+    adequatePct,
+    goodPct,
+    excellentPct,
+  };
+}
+
 export function getZoneCompetencyBreakdown(
   schools: School[],
   stage: LearningStage,

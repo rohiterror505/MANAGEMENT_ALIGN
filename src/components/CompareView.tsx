@@ -9,14 +9,16 @@ import {
   YAxis,
   CartesianGrid,
 } from 'recharts';
-import { GitCompareArrows, X, Sparkles, Plus, TrendingUp, AlertTriangle, Users, BookOpen } from 'lucide-react';
+import { GitCompareArrows, X, Sparkles, Plus, TrendingUp, AlertTriangle, Users, BookOpen, Award } from 'lucide-react';
 import { School } from '../types/school';
 import { COMPARE_COLORS, ZONE_COLORS } from '../data/benchmarks';
 import { getStageById, LEARNING_STAGES, StageId } from '../data/stages';
 import { avg, round1, ZONES } from '../utils/analytics';
-import { getSchoolStageSubjectResult } from '../utils/stageAnalytics';
+import { getSchoolCompetencyBands, getSchoolCompetencyScore, getSchoolStageSubjectResult } from '../utils/stageAnalytics';
+import { FourBandBar } from './FourBandBar';
 import { ViewTabs } from './ViewTabs';
 
+type CompareMode = 'marks' | 'competency';
 type CompareTab = 'subjects' | 'scorecard' | 'insights';
 
 interface CompareViewProps {
@@ -28,6 +30,13 @@ interface CompareViewProps {
   onAddPin: (id: string) => void;
 }
 
+function getScorePillStyle(val: number): React.CSSProperties {
+  if (val >= 78) return { backgroundColor: '#dcfce7', color: '#166534' };
+  if (val >= 62) return { backgroundColor: '#dbeafe', color: '#1e40af' };
+  if (val >= 46) return { backgroundColor: '#fef3c7', color: '#92400e' };
+  return { backgroundColor: '#fee2e2', color: '#991b1b' };
+}
+
 export const CompareView: React.FC<CompareViewProps> = ({
   schools,
   pinnedIds,
@@ -35,17 +44,23 @@ export const CompareView: React.FC<CompareViewProps> = ({
   onRemovePin,
   onAddPin,
 }) => {
+  const [compareMode, setCompareMode] = useState<CompareMode>('marks');
   const [activeTab, setActiveTab] = useState<CompareTab>('subjects');
   const [stageId, setStageId] = useState<StageId>('secondary');
+  const [compSubjectId, setCompSubjectId] = useState<string>('science');
 
   const stage = useMemo(() => getStageById(stageId), [stageId]);
+  const compSubject = useMemo(
+    () => stage.subjects.find((s) => s.id === compSubjectId) ?? stage.subjects[0],
+    [stage, compSubjectId]
+  );
 
   const selectedSchools = useMemo(
     () => pinnedIds.map((id) => schools.find((s) => s.id === id)).filter(Boolean) as School[],
     [pinnedIds, schools]
   );
 
-  // Per-school aggregated Marks-Wise metrics across ALL common subjects in the active Stage
+  // Per-school Marks-Wise metrics across ALL common subjects in active Stage
   const schoolMetricsMap = useMemo(() => {
     const map = new Map<
       string,
@@ -101,6 +116,33 @@ export const CompareView: React.FC<CompareViewProps> = ({
     return map;
   }, [schools, stage]);
 
+  // Competency-Wise grouped bar chart data for selected schools & active subject
+  const compChartData = useMemo(() => {
+    return compSubject.competencies.map((c) => {
+      const row: Record<string, string | number> = { code: c.code, title: c.title };
+      selectedSchools.forEach((s) => {
+        row[s.id] = getSchoolCompetencyScore(s, stage, compSubject, c.code);
+      });
+      return row;
+    });
+  }, [compSubject, selectedSchools, stage]);
+
+  // Competency 4-band split per school for active subject (average across its competency codes)
+  const compBandsBySchool = useMemo(() => {
+    const map = new Map<string, { score: number; below40Pct: number; adequatePct: number; goodPct: number; excellentPct: number }>();
+    for (const s of selectedSchools) {
+      const items = compSubject.competencies.map((c) => getSchoolCompetencyBands(s, stage, compSubject, c.code));
+      map.set(s.id, {
+        score: round1(avg(items.map((x) => x.score))),
+        below40Pct: round1(avg(items.map((x) => x.below40Pct))),
+        adequatePct: round1(avg(items.map((x) => x.adequatePct))),
+        goodPct: round1(avg(items.map((x) => x.goodPct))),
+        excellentPct: round1(avg(items.map((x) => x.excellentPct))),
+      });
+    }
+    return map;
+  }, [selectedSchools, compSubject, stage]);
+
   const loadZoneToppers = () => {
     const ids = ZONES.map((z) => {
       const top = [...schools]
@@ -125,7 +167,6 @@ export const CompareView: React.FC<CompareViewProps> = ({
     onSetPinnedIds(sorted.slice(0, 4).map((s) => s.id));
   };
 
-  // Subject-wise grouped bar chart data
   const subjectBarData = useMemo(() => {
     return stage.subjects.map((subj) => {
       const row: Record<string, string | number> = { subject: subj.label };
@@ -136,7 +177,6 @@ export const CompareView: React.FC<CompareViewProps> = ({
     });
   }, [stage, selectedSchools, schoolMetricsMap]);
 
-  // 4-Band marks range stacked bar data
   const marksBandData = useMemo(() => {
     return selectedSchools.map((s) => {
       const m = schoolMetricsMap.get(s.id)!;
@@ -150,125 +190,144 @@ export const CompareView: React.FC<CompareViewProps> = ({
     });
   }, [selectedSchools, schoolMetricsMap]);
 
-  // Boys vs Girls bar data
   const genderData = useMemo(() => {
     return selectedSchools.map((s) => {
       const m = schoolMetricsMap.get(s.id)!;
-      return {
-        name: s.city,
-        Boys: m.boysAvg,
-        Girls: m.girlsAvg,
-      };
+      return { name: s.city, Boys: m.boysAvg, Girls: m.girlsAvg };
     });
   }, [selectedSchools, schoolMetricsMap]);
 
-  // Live Marks-Wise Insights
-  const insights = useMemo(() => {
+  const marksInsights = useMemo(() => {
     if (selectedSchools.length < 2) {
-      return [
-        {
-          icon: <Users className="w-4 h-4 text-[#114b9e]" />,
-          title: 'Pin at least 2 schools to compare',
-          detail: 'Click “Zone Toppers (4)” or add campuses above to generate Marks-Wise comparison insights.',
-        },
-      ];
+      return [{ icon: <Users className="w-4 h-4 text-[#114b9e]" />, title: 'Pin at least 2 schools to compare', detail: 'Click “Zone Toppers (4)” or add campuses above to generate insights.' }];
     }
     const stats = selectedSchools.map((s) => ({ school: s, m: schoolMetricsMap.get(s.id)! }));
     const sorted = [...stats].sort((a, b) => b.m.avgScore - a.m.avgScore);
     const leader = sorted[0];
     const lowest = sorted[sorted.length - 1];
-    const avgGap = round1(leader.m.avgScore - lowest.m.avgScore);
-
     let widestSubj = { label: stage.subjects[0].label, gap: 0, highCity: '', highVal: 0, lowCity: '', lowVal: 0 };
     for (const subj of stage.subjects) {
-      const bySubj = [...stats].sort(
-        (a, b) => (b.m.bySubject[subj.id]?.avgScore ?? 0) - (a.m.bySubject[subj.id]?.avgScore ?? 0)
-      );
+      const bySubj = [...stats].sort((a, b) => (b.m.bySubject[subj.id]?.avgScore ?? 0) - (a.m.bySubject[subj.id]?.avgScore ?? 0));
       const hi = bySubj[0].m.bySubject[subj.id]?.avgScore ?? 0;
       const lo = bySubj[bySubj.length - 1].m.bySubject[subj.id]?.avgScore ?? 0;
-      const g = round1(hi - lo);
-      if (g > widestSubj.gap) {
-        widestSubj = { label: subj.label, gap: g, highCity: bySubj[0].school.city, highVal: hi, lowCity: bySubj[bySubj.length - 1].school.city, lowVal: lo };
+      if (round1(hi - lo) > widestSubj.gap) {
+        widestSubj = { label: subj.label, gap: round1(hi - lo), highCity: bySubj[0].school.city, highVal: hi, lowCity: bySubj[bySubj.length - 1].school.city, lowVal: lo };
       }
     }
-
     const riskiest = [...stats].sort((a, b) => b.m.below40Pct - a.m.below40Pct)[0];
     const safest = [...stats].sort((a, b) => a.m.below40Pct - b.m.below40Pct)[0];
-
     return [
-      {
-        icon: <TrendingUp className="w-4 h-4 text-emerald-700" />,
-        title: `Highest Stage Average: ${leader.school.city} (${leader.m.avgScore}%)`,
-        detail: `On ${stage.label} (${stage.gradeRange}), ${leader.school.city} leads ${lowest.school.city} (${lowest.m.avgScore}%) by ${avgGap} percentage points.`,
-      },
-      {
-        icon: <BookOpen className="w-4 h-4 text-[#114b9e]" />,
-        title: `Widest Subject Gap: ${widestSubj.label} (${widestSubj.gap}%)`,
-        detail: `${widestSubj.highCity} (${widestSubj.highVal}%) outperforms ${widestSubj.lowCity} (${widestSubj.lowVal}%) most strongly in ${widestSubj.label}.`,
-      },
-      {
-        icon: <AlertTriangle className="w-4 h-4 text-rose-600" />,
-        title: `Highest <40% Risk: ${riskiest.school.city} (${riskiest.m.below40Pct}%)`,
-        detail: `${riskiest.school.city} has the largest Need Improvement pool — compared to ${safest.school.city} (${safest.m.below40Pct}%).`,
-      },
-      {
-        icon: <Sparkles className="w-4 h-4 text-amber-600" />,
-        title: `Mean Compared Score: ${round1(avg(stats.map((x) => x.m.avgScore)))}%`,
-        detail: `Average across the ${stats.length} selected campuses for all ${stage.subjects.length} common subjects in ${stage.label}.`,
-      },
+      { icon: <TrendingUp className="w-4 h-4 text-emerald-700" />, title: `Highest Stage Average: ${leader.school.city} (${leader.m.avgScore}%)`, detail: `Leads ${lowest.school.city} (${lowest.m.avgScore}%) by ${round1(leader.m.avgScore - lowest.m.avgScore)} percentage points on ${stage.label}.` },
+      { icon: <BookOpen className="w-4 h-4 text-[#114b9e]" />, title: `Widest Subject Gap: ${widestSubj.label} (${widestSubj.gap}%)`, detail: `${widestSubj.highCity} (${widestSubj.highVal}%) outperforms ${widestSubj.lowCity} (${widestSubj.lowVal}%) most strongly in ${widestSubj.label}.` },
+      { icon: <AlertTriangle className="w-4 h-4 text-rose-600" />, title: `Highest <40% Risk: ${riskiest.school.city} (${riskiest.m.below40Pct}%)`, detail: `Largest Need Improvement pool among compared schools (vs. ${safest.school.city} at ${safest.m.below40Pct}%).` },
+      { icon: <Sparkles className="w-4 h-4 text-amber-600" />, title: `Mean Compared Score: ${round1(avg(stats.map((x) => x.m.avgScore)))}%`, detail: `Average across the ${stats.length} selected campuses for ${stage.subjects.length} common subjects.` },
     ];
   }, [selectedSchools, schoolMetricsMap, stage]);
 
+  const compInsights = useMemo(() => {
+    if (selectedSchools.length < 2) {
+      return [{ icon: <Users className="w-4 h-4 text-[#114b9e]" />, title: 'Pin at least 2 schools to compare', detail: 'Select schools above to compare exact competency codes side-by-side.' }];
+    }
+    const perSchool = selectedSchools.map((s) => ({
+      school: s,
+      mean: compBandsBySchool.get(s.id)?.score ?? 0,
+    })).sort((a, b) => b.mean - a.mean);
+
+    let weakestComp = { code: compSubject.competencies[0].code, title: compSubject.competencies[0].title, score: 100 };
+    let widestComp = { code: compSubject.competencies[0].code, gap: 0, hiCity: '', hi: 0, loCity: '', lo: 0 };
+
+    for (const c of compSubject.competencies) {
+      const vals = selectedSchools.map((s) => ({ city: s.city, v: getSchoolCompetencyScore(s, stage, compSubject, c.code) }));
+      const mean = round1(avg(vals.map((x) => x.v)));
+      if (mean < weakestComp.score) weakestComp = { code: c.code, title: c.title, score: mean };
+      vals.sort((a, b) => b.v - a.v);
+      const gap = round1(vals[0].v - vals[vals.length - 1].v);
+      if (gap > widestComp.gap) widestComp = { code: c.code, gap, hiCity: vals[0].city, hi: vals[0].v, loCity: vals[vals.length - 1].city, lo: vals[vals.length - 1].v };
+    }
+
+    return [
+      { icon: <Award className="w-4 h-4 text-emerald-700" />, title: `Top in ${compSubject.label}: ${perSchool[0].school.city} (${perSchool[0].mean}%)`, detail: `Leads ${perSchool[perSchool.length - 1].school.city} (${perSchool[perSchool.length - 1].mean}%) across ${compSubject.competencies.length} competency codes.` },
+      { icon: <AlertTriangle className="w-4 h-4 text-rose-600" />, title: `Weakest Shared Competency: ${weakestComp.code} (${weakestComp.score}%)`, detail: `${weakestComp.title}` },
+      { icon: <BookOpen className="w-4 h-4 text-[#114b9e]" />, title: `Widest Gap: ${widestComp.code} (${widestComp.gap}%)`, detail: `${widestComp.hiCity} (${widestComp.hi}%) vs. ${widestComp.loCity} (${widestComp.lo}%).` },
+    ];
+  }, [selectedSchools, compBandsBySchool, compSubject, stage]);
+
   const addableSchools = useMemo(
-    () =>
-      schools
-        .filter((s) => !pinnedIds.includes(s.id))
-        .sort((a, b) => (schoolMetricsMap.get(b.id)?.avgScore ?? 0) - (schoolMetricsMap.get(a.id)?.avgScore ?? 0)),
+    () => schools.filter((s) => !pinnedIds.includes(s.id)).sort((a, b) => (schoolMetricsMap.get(b.id)?.avgScore ?? 0) - (schoolMetricsMap.get(a.id)?.avgScore ?? 0)),
     [schools, pinnedIds, schoolMetricsMap]
   );
 
   return (
     <div className="space-y-4">
+      {/* Clean Header + Mode Switch */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
           <h1 className="text-[22px] font-bold text-[#114b9e] tracking-tight flex items-center gap-2">
             <GitCompareArrows className="w-6 h-6 text-[#f97316]" />
-            Compare Schools — Marks-Wise
+            Compare Schools — {compareMode === 'marks' ? 'Marks-Wise' : 'Competency-Wise'}
           </h1>
           <p className="text-[13px] text-slate-500 mt-0.5">
-            Side-by-side comparison across common subjects, 4-band marks split &amp; gender averages for <b className="text-slate-800">{stage.label} ({stage.gradeRange})</b>
+            Side-by-side comparison for <b className="text-slate-800">{stage.label} ({stage.gradeRange})</b>
           </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="inline-flex bg-white border border-slate-200 rounded-xl p-1 shadow-xs self-start lg:self-auto">
+          <button
+            onClick={() => setCompareMode('marks')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+              compareMode === 'marks' ? 'bg-[#114b9e] text-white shadow-xs' : 'text-slate-600 hover:bg-blue-50'
+            }`}
+          >
+            Marks-Wise
+          </button>
+          <button
+            onClick={() => setCompareMode('competency')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+              compareMode === 'competency' ? 'bg-[#114b9e] text-white shadow-xs' : 'text-slate-600 hover:bg-blue-50'
+            }`}
+          >
+            Competency-Wise
+          </button>
+        </div>
+      </div>
+
+      {/* Stage + Presets Toolbar (single clean row) */}
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          value={stageId}
+          onChange={(e) => {
+            const nextId = e.target.value as StageId;
+            setStageId(nextId);
+            const nextStage = getStageById(nextId);
+            if (!nextStage.subjects.some((s) => s.id === compSubjectId)) setCompSubjectId(nextStage.subjects[0].id);
+          }}
+          className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:border-[#114b9e]"
+        >
+          {LEARNING_STAGES.map((st) => (
+            <option key={st.id} value={st.id}>{st.shortLabel} ({st.gradeRange})</option>
+          ))}
+        </select>
+
+        {compareMode === 'competency' && (
           <select
-            value={stageId}
-            onChange={(e) => setStageId(e.target.value as StageId)}
+            value={compSubject.id}
+            onChange={(e) => setCompSubjectId(e.target.value)}
             className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:border-[#114b9e]"
           >
-            {LEARNING_STAGES.map((st) => (
-              <option key={st.id} value={st.id}>
-                {st.shortLabel} ({st.gradeRange})
-              </option>
+            {stage.subjects.map((s) => (
+              <option key={s.id} value={s.id}>Subject: {s.label}</option>
             ))}
           </select>
+        )}
 
-          <button
-            onClick={loadZoneToppers}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#114b9e] text-xs font-semibold"
-          >
+        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+          <button onClick={loadZoneToppers} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#114b9e] text-xs font-semibold whitespace-nowrap">
             <Sparkles className="w-3.5 h-3.5" /> Zone Toppers (4)
           </button>
-          <button
-            onClick={loadBestVsLowest}
-            className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold"
-          >
+          <button onClick={loadBestVsLowest} className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold whitespace-nowrap">
             Top 2 vs Lowest
           </button>
-          <button
-            onClick={loadHighestRisk}
-            className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold"
-          >
+          <button onClick={loadHighestRisk} className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold whitespace-nowrap">
             Highest &lt;40% Risk
           </button>
         </div>
@@ -316,13 +375,13 @@ export const CompareView: React.FC<CompareViewProps> = ({
           <GitCompareArrows className="w-10 h-10 text-slate-300 mx-auto mb-3" />
           <div className="text-[15px] font-bold text-slate-700">No schools pinned yet</div>
           <p className="text-xs text-slate-500 mt-1 mb-4">
-            Pin schools from Marks-Wise Analysis or India Map Explorer, or click a preset above.
+            Pin schools from Marks-Wise Analysis, Competency-Wise, or India Map Explorer, or click a preset above.
           </p>
           <button onClick={loadZoneToppers} className="px-4 py-2 rounded-lg bg-[#114b9e] text-white text-xs font-bold hover:bg-[#0c3b80]">
             Load 4 Zone Toppers
           </button>
         </div>
-      ) : (
+      ) : compareMode === 'marks' ? (
         <div className="space-y-4">
           <ViewTabs<CompareTab>
             activeTab={activeTab}
@@ -337,9 +396,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
           {activeTab === 'subjects' && (
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
               <div className="card-surface p-5 xl:col-span-6">
-                <h2 className="text-[15px] font-bold text-[#114b9e]">
-                  Common Subject-Wise Comparison ({stage.shortLabel})
-                </h2>
+                <h2 className="text-[15px] font-bold text-[#114b9e]">Common Subject-Wise Comparison ({stage.shortLabel})</h2>
                 <p className="text-xs text-slate-500 mb-2">Average marks (%) across every common subject in {stage.gradeRange}</p>
                 <div className="h-[310px] min-h-[310px]">
                   <ResponsiveContainer width="100%" height="100%">
@@ -358,9 +415,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
               </div>
 
               <div className="card-surface p-5 xl:col-span-6">
-                <h2 className="text-[15px] font-bold text-[#114b9e]">
-                  4-Band Marks Range Distribution (100%)
-                </h2>
+                <h2 className="text-[15px] font-bold text-[#114b9e]">4-Band Marks Range Distribution (100%)</h2>
                 <p className="text-xs text-slate-500 mb-2">Exact student distribution across {stage.shortLabel} ({stage.gradeRange})</p>
                 <div className="h-[310px] min-h-[310px]">
                   <ResponsiveContainer width="100%" height="100%">
@@ -385,8 +440,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
             <div className="space-y-4">
               <div className="card-surface p-5">
                 <h2 className="text-[15px] font-bold text-[#114b9e]">By Gender — Boys vs. Girls Average ({stage.shortLabel})</h2>
-                <p className="text-xs text-slate-500 mb-2">Average marks (%) split across selected campuses</p>
-                <div className="h-[220px] min-h-[220px]">
+                <div className="h-[220px] min-h-[220px] mt-2">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={genderData} margin={{ top: 8, right: 20, left: -10, bottom: 4 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
@@ -425,16 +479,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
                     ))} />
                     <MatrixRow label="Stage Overall Average" values={selectedSchools.map((s) => `${schoolMetricsMap.get(s.id)?.avgScore ?? 0}%`)} bold />
                     <MatrixRow label="Need Improvement (<40%)" values={selectedSchools.map((s) => <span className="text-rose-600 font-bold">{schoolMetricsMap.get(s.id)?.below40Pct ?? 0}%</span>)} />
-                    <MatrixRow label="Excellent (81–100%)" values={selectedSchools.map((s) => <span className="text-emerald-700 font-bold">{schoolMetricsMap.get(s.id)?.band81_100Pct ?? 0}%</span>)} />
+                    <MatrixRow label="4-Band Split (Click for %)" values={selectedSchools.map((s) => {
+                      const m = schoolMetricsMap.get(s.id)!;
+                      return <FourBandBar below40Pct={m.below40Pct} adequatePct={m.band41_60Pct} goodPct={m.band61_80Pct} excellentPct={m.band81_100Pct} height={10} />;
+                    })} />
                     {stage.subjects.map((subj) => (
-                      <MatrixRow
-                        key={subj.id}
-                        label={`${subj.label} Avg %`}
-                        values={selectedSchools.map((s) => `${schoolMetricsMap.get(s.id)?.bySubject[subj.id]?.avgScore ?? 0}%`)}
-                      />
+                      <MatrixRow key={subj.id} label={`${subj.label} Avg %`} values={selectedSchools.map((s) => `${schoolMetricsMap.get(s.id)?.bySubject[subj.id]?.avgScore ?? 0}%`)} />
                     ))}
-                    <MatrixRow label="Boys Average" values={selectedSchools.map((s) => `${schoolMetricsMap.get(s.id)?.boysAvg ?? 0}%`)} />
-                    <MatrixRow label="Girls Average" values={selectedSchools.map((s) => `${schoolMetricsMap.get(s.id)?.girlsAvg ?? 0}%`)} />
+                    <MatrixRow label="Boys / Girls Average" values={selectedSchools.map((s) => `${schoolMetricsMap.get(s.id)?.boysAvg ?? 0}% / ${schoolMetricsMap.get(s.id)?.girlsAvg ?? 0}%`)} />
                     <MatrixRow label="YoY Growth" values={selectedSchools.map((s) => `${s.yoyGrowth >= 0 ? '+' : ''}${s.yoyGrowth}%`)} />
                   </tbody>
                 </table>
@@ -444,7 +496,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
           {activeTab === 'insights' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {insights.map((ins, i) => (
+              {marksInsights.map((ins, i) => (
                 <div key={i} className="card-surface p-4 flex items-start gap-3">
                   <div className="w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0">{ins.icon}</div>
                   <div>
@@ -455,6 +507,98 @@ export const CompareView: React.FC<CompareViewProps> = ({
               ))}
             </div>
           )}
+        </div>
+      ) : (
+        /* =================== COMPETENCY-WISE COMPARE MODE =================== */
+        <div className="space-y-4">
+          <div className="card-surface overflow-hidden">
+            <div className="px-4 py-2.5 flex items-center justify-between text-white" style={{ backgroundColor: compSubject.color }}>
+              <span className="text-sm font-extrabold">{compSubject.label} — Competency Comparison ({stage.shortLabel})</span>
+              <span className="text-[11px] font-semibold bg-white/20 px-2 py-0.5 rounded-full">{compSubject.competencies.length} competencies</span>
+            </div>
+            <div className="p-4">
+              <div className="h-[300px] min-h-[300px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={compChartData} margin={{ top: 10, right: 16, left: -10, bottom: 5 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis dataKey="code" tick={{ fontSize: 11.5, fontWeight: 700, fill: '#334155' }} />
+                    <YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 11 }} />
+                    <Tooltip
+                      formatter={(val: number, name: string) => [`${val}%`, name]}
+                      labelFormatter={(code) => {
+                        const found = compSubject.competencies.find((c) => c.code === code);
+                        return found ? `${code}: ${found.title}` : String(code);
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: 11.5 }} />
+                    {selectedSchools.map((s, idx) => (
+                      <Bar key={s.id} dataKey={s.id} name={`${s.city} (${s.zone})`} fill={COMPARE_COLORS[idx % COMPARE_COLORS.length]} radius={[4, 4, 0, 0]} />
+                    ))}
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+
+          <div className="card-surface p-5 overflow-x-auto">
+            <h2 className="text-[15px] font-bold text-[#114b9e] mb-3">{compSubject.label} Competency Scorecard</h2>
+            <table className="w-full text-xs border-collapse min-w-[640px]">
+              <thead>
+                <tr className="bg-[#dce8fb] text-[#114b9e]">
+                  <th className="py-2.5 px-3 text-left font-bold">Competency</th>
+                  {selectedSchools.map((s, idx) => (
+                    <th key={s.id} className="py-2.5 px-3 text-center font-bold">
+                      <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ backgroundColor: COMPARE_COLORS[idx % COMPARE_COLORS.length] }} />
+                      {s.city}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {compSubject.competencies.map((c) => (
+                  <tr key={c.code} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-3">
+                      <span className="font-extrabold text-slate-900 mr-1.5">{c.code}</span>
+                      <span className="text-slate-500 text-[11px]">{c.title}</span>
+                    </td>
+                    {selectedSchools.map((s) => {
+                      const val = getSchoolCompetencyScore(s, stage, compSubject, c.code);
+                      return (
+                        <td key={s.id} className="py-2.5 px-3 text-center">
+                          <span className="inline-block min-w-[44px] px-1.5 py-0.5 rounded-md font-bold text-[11px]" style={getScorePillStyle(val)}>
+                            {val}%
+                          </span>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+                <tr className="bg-slate-50/60">
+                  <td className="py-2.5 px-3 font-bold text-slate-800">4-Band Split (Click for %)</td>
+                  {selectedSchools.map((s) => {
+                    const b = compBandsBySchool.get(s.id)!;
+                    return (
+                      <td key={s.id} className="py-2.5 px-3 min-w-[140px]">
+                        <FourBandBar below40Pct={b.below40Pct} adequatePct={b.adequatePct} goodPct={b.goodPct} excellentPct={b.excellentPct} height={11} />
+                      </td>
+                    );
+                  })}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            {compInsights.map((ins, i) => (
+              <div key={i} className="card-surface p-4 flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0">{ins.icon}</div>
+                <div>
+                  <div className="text-sm font-bold text-slate-900">{ins.title}</div>
+                  <p className="text-xs text-slate-600 mt-1 leading-relaxed">{ins.detail}</p>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

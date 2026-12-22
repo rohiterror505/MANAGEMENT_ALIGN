@@ -17,15 +17,20 @@ import {
   CheckSquare,
   Square,
   AlertTriangle,
+  ArrowUpNarrowWide,
+  ArrowDownWideNarrow,
 } from 'lucide-react';
 import { School, Zone } from '../types/school';
 import { ZONE_COLORS } from '../data/benchmarks';
 import { getStageById, LEARNING_STAGES, StageId } from '../data/stages';
 import { avg, round1, ZONES } from '../utils/analytics';
 import {
+  getSchoolCompetencyBands,
   getSchoolCompetencyScore,
   getZoneCompetencyBreakdown,
 } from '../utils/stageAnalytics';
+import { ButterflyHalf, ButterflyRow } from './MarksWisePanels';
+import { FourBandBar } from './FourBandBar';
 
 interface CompetencyWiseViewProps {
   allSchools: School[];
@@ -35,7 +40,7 @@ interface CompetencyWiseViewProps {
   onTogglePin: (id: string) => void;
 }
 
-type DrillMode = 'zones' | 'schools';
+type DrillMode = 'zones' | 'schools' | 'butterfly';
 
 export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
   allSchools,
@@ -47,7 +52,9 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
   const [stageId, setStageId] = useState<StageId>('preparatory');
   const [subjectId, setSubjectId] = useState<string>('science');
   const [selectedCodeBySubject, setSelectedCodeBySubject] = useState<Record<string, string>>({});
-  const [drillMode, setDrillMode] = useState<DrillMode>('zones');
+  const [drillMode, setDrillMode] = useState<DrillMode>('butterfly');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [hoveredRowId, setHoveredRowId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
   const stage = useMemo(() => getStageById(stageId), [stageId]);
@@ -124,7 +131,7 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
     [allSchools, stage, activeSubject, selectedCode]
   );
 
-  // Bottom table: Problem Schools drill-down for the selected competency (lowest score first)
+  // Bottom table & 4-Band Butterfly rows for the selected competency
   const schoolRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return scopedSchools
@@ -137,12 +144,35 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
           s.code.toLowerCase().includes(q)
         );
       })
-      .map((s) => ({
-        school: s,
-        score: getSchoolCompetencyScore(s, stage, activeSubject, selectedCode),
-      }))
+      .map((s) => {
+        const b = getSchoolCompetencyBands(s, stage, activeSubject, selectedCode);
+        return {
+          school: s,
+          score: b.score,
+          assessed: b.assessed,
+          below40Count: b.below40Count,
+          below40Pct: b.below40Pct,
+          adequatePct: b.adequatePct,
+          goodPct: b.goodPct,
+          excellentPct: b.excellentPct,
+          avgScore: b.score,
+        } as ButterflyRow & { score: number };
+      })
       .sort((a, b) => a.score - b.score);
   }, [scopedSchools, stage, activeSubject, selectedCode, searchQuery]);
+
+  const butterflyRanked = useMemo(() => {
+    return [...schoolRows].sort((a, b) => {
+      if (a.below40Pct !== b.below40Pct) {
+        return sortOrder === 'asc' ? a.below40Pct - b.below40Pct : b.below40Pct - a.below40Pct;
+      }
+      return sortOrder === 'asc' ? b.excellentPct - a.excellentPct : a.excellentPct - b.excellentPct;
+    });
+  }, [schoolRows, sortOrder]);
+
+  const butterflySplit = Math.ceil(butterflyRanked.length / 2);
+  const butterflyLeft = butterflyRanked.slice(0, butterflySplit);
+  const butterflyRight = butterflyRanked.slice(butterflySplit);
 
   const handleExportCsv = () => {
     const headers = ['Code', 'School', 'City', 'State', 'Zone', 'Board', 'Stage', 'Subject', 'Competency', 'Mastery %'];
@@ -356,11 +386,24 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
           <div className="border border-slate-200 rounded-xl p-4 bg-white space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div className="text-xs font-bold text-slate-800">
-                {selectedCompDef?.code} — {drillMode === 'zones' ? 'Zone-Wise Comparison' : `Schools Ranked Lowest First (${schoolRows.length})`}
+                {selectedCompDef?.code} —{' '}
+                {drillMode === 'butterfly'
+                  ? `4-Band School Scale (${butterflyRanked.length} schools)`
+                  : drillMode === 'zones'
+                  ? 'Zone-Wise Comparison'
+                  : `Schools Ranked Lowest First (${schoolRows.length})`}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <div className="inline-flex bg-slate-100 border border-slate-200 rounded-lg p-0.5">
+                  <button
+                    onClick={() => setDrillMode('butterfly')}
+                    className={`px-3 py-1 rounded-md text-xs font-bold ${
+                      drillMode === 'butterfly' ? 'bg-white text-[#114b9e] shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    4-Band Scale
+                  </button>
                   <button
                     onClick={() => setDrillMode('zones')}
                     className={`px-3 py-1 rounded-md text-xs font-bold ${
@@ -379,7 +422,28 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
                   </button>
                 </div>
 
-                {drillMode === 'schools' && (
+                {drillMode === 'butterfly' && (
+                  <div className="inline-flex bg-slate-100 border border-slate-200 rounded-lg p-0.5">
+                    <button
+                      onClick={() => setSortOrder('asc')}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold ${
+                        sortOrder === 'asc' ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-600'
+                      }`}
+                    >
+                      <ArrowUpNarrowWide className="w-3 h-3" /> Best First
+                    </button>
+                    <button
+                      onClick={() => setSortOrder('desc')}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold ${
+                        sortOrder === 'desc' ? 'bg-white text-rose-600 shadow-xs' : 'text-slate-600'
+                      }`}
+                    >
+                      <ArrowDownWideNarrow className="w-3 h-3" /> Worst First
+                    </button>
+                  </div>
+                )}
+
+                {drillMode !== 'zones' && (
                   <>
                     <div className="relative">
                       <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -401,7 +465,46 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
               </div>
             </div>
 
-            {drillMode === 'zones' ? (
+            {drillMode === 'butterfly' ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-x-4 gap-y-1.5 flex-wrap text-[11px] font-bold text-slate-700">
+                  <span className="inline-flex items-center gap-1.5"><span className="w-3 h-2.5 rounded-[2px] border border-slate-700 bg-[#ef4444]" /> 0–40% Need Improvement</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="w-3 h-2.5 rounded-[2px] border border-slate-700 bg-[#f59e0b]" /> 41–60% Adequate</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="w-3 h-2.5 rounded-[2px] border border-slate-700 bg-[#3b82f6]" /> 61–80% Good</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="w-3 h-2.5 rounded-[2px] border border-slate-700 bg-[#10b981]" /> 81–100% Excellent</span>
+                </div>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <ButterflyHalf
+                    title={
+                      sortOrder === 'asc'
+                        ? `Ranks #1 – #${butterflyLeft.length} (Lowest <40% → Best)`
+                        : `Ranks #1 – #${butterflyLeft.length} (Highest <40% → Priority)`
+                    }
+                    rows={butterflyLeft}
+                    startRank={1}
+                    hoveredRowId={hoveredRowId}
+                    onHover={setHoveredRowId}
+                    pinnedIds={pinnedIds}
+                    onTogglePin={onTogglePin}
+                  />
+                  {butterflyRight.length > 0 && (
+                    <ButterflyHalf
+                      title={
+                        sortOrder === 'asc'
+                          ? `Ranks #${butterflySplit + 1} – #${butterflyRanked.length} (Higher <40% → Watch)`
+                          : `Ranks #${butterflySplit + 1} – #${butterflyRanked.length} (Lower <40% → Strongest)`
+                      }
+                      rows={butterflyRight}
+                      startRank={butterflySplit + 1}
+                      hoveredRowId={hoveredRowId}
+                      onHover={setHoveredRowId}
+                      pinnedIds={pinnedIds}
+                      onTogglePin={onTogglePin}
+                    />
+                  )}
+                </div>
+              </div>
+            ) : drillMode === 'zones' ? (
               <div className="h-[210px] min-h-[210px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={zoneBars} margin={{ top: 20, right: 20, left: -12, bottom: 5 }}>
@@ -444,7 +547,8 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
                       <th className="py-2 px-3 font-bold">School</th>
                       <th className="py-2 px-2 font-bold">Zone</th>
                       <th className="py-2 px-3 font-bold text-center">{selectedCode} Mastery</th>
-                      <th className="py-2 px-3 font-bold min-w-[160px]">Status</th>
+                      <th className="py-2 px-3 font-bold min-w-[180px]">4-Band Split (Click for %)</th>
+                      <th className="py-2 px-3 font-bold min-w-[140px]">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -479,6 +583,15 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
                             </span>
                           </td>
                           <td className="py-2 px-3 text-center font-extrabold text-slate-900">{r.score}%</td>
+                          <td className="py-2 px-3">
+                            <FourBandBar
+                              below40Pct={r.below40Pct}
+                              adequatePct={r.adequatePct}
+                              goodPct={r.goodPct}
+                              excellentPct={r.excellentPct}
+                              height={12}
+                            />
+                          </td>
                           <td className="py-2 px-3">
                             <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold ${status.cls}`}>
                               {r.score < 40 && <AlertTriangle className="w-3 h-3" />}

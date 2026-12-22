@@ -369,7 +369,7 @@ export const FourBandButterflySection: React.FC<{
   );
 };
 
-const ButterflyHalf: React.FC<{
+export const ButterflyHalf: React.FC<{
   title: string;
   rows: ButterflyRow[];
   startRank: number;
