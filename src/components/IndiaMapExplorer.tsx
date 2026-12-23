@@ -86,6 +86,7 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
   const setSelectedZone = (z: Zone | 'All') => onChangeZone(z);
   const [activeTab, setActiveTab] = useState<MapTab>('map');
   const [stageId, setStageId] = useState<StageId>('secondary');
+  const [selectedGrade, setSelectedGrade] = useState<string | 'All'>('All');
   const [subjectFilter, setSubjectFilter] = useState<string>('All');
   const [selectedStateId, setSelectedStateId] = useState<string | null>(null);
   const [colorMode, setColorMode] = useState<'zone' | 'heatmap'>('zone');
@@ -98,10 +99,11 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
 
   const handleStageChange = (id: StageId) => {
     setStageId(id);
+    setSelectedGrade('All');
     setSubjectFilter('All');
   };
 
-  // Compute exact Marks-Wise metrics per school for the selected (Stage, Subject)
+  // Compute exact Marks-Wise metrics per school for the selected (Stage, Class, Subject)
   const schoolStatsMap = useMemo(() => {
     const activeSubjects = subjectFilter === 'All' ? stage.subjects : stage.subjects.filter((s) => s.id === subjectFilter);
     const map = new Map<
@@ -118,7 +120,7 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
       let wBoys = 0;
       let wGirls = 0;
       for (const subj of activeSubjects) {
-        const r = getSchoolStageSubjectResult(s, stage, subj, 'All');
+        const r = getSchoolStageSubjectResult(s, stage, subj, selectedGrade);
         assessed += r.assessed;
         wAvg += r.avgScore * r.assessed;
         wB40 += r.below40Pct * r.assessed;
@@ -141,7 +143,7 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
       });
     }
     return map;
-  }, [schools, stage, subjectFilter]);
+  }, [schools, stage, selectedGrade, subjectFilter]);
 
   const getMetricVal = (s: School) => schoolStatsMap.get(s.id)?.[metric] ?? 0;
 
@@ -235,13 +237,18 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
         <div>
           <h1 className="text-[22px] font-bold text-[#114b9e] tracking-tight">India Map Explorer — Marks-Wise</h1>
           <p className="text-[13px] text-slate-500 mt-0.5">
-            <b className="text-slate-800">{stage.shortLabel} ({stage.gradeRange}) · {activeSubjectLabel}</b> — Click any Zone or State to filter all 160 schools
+            <b className="text-slate-800">{selectedGrade === 'All' ? `${stage.shortLabel} (${stage.gradeRange})` : `${selectedGrade} · ${stage.shortLabel}`} · {activeSubjectLabel}</b> — Click any Zone or State to filter all 160 schools
           </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
           <select value={stageId} onChange={(e) => handleStageChange(e.target.value as StageId)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800">
             {LEARNING_STAGES.map((st) => <option key={st.id} value={st.id}>{st.shortLabel} ({st.gradeRange})</option>)}
+          </select>
+
+          <select value={selectedGrade} onChange={(e) => setSelectedGrade(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800">
+            <option value="All">All Classes ({stage.gradeRange})</option>
+            {stage.grades.map((g) => <option key={g} value={g}>{g}</option>)}
           </select>
 
           <select value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800">
