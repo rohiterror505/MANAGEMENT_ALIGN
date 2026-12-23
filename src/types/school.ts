@@ -111,5 +111,6 @@ export type ActiveView =
   | 'overview'
   | 'marks'
   | 'competency'
+  | 'blooms'
   | 'map'
   | 'compare';

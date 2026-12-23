@@ -50,6 +50,7 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
   onTogglePin,
 }) => {
   const [stageId, setStageId] = useState<StageId>('preparatory');
+  const [selectedGrade, setSelectedGrade] = useState<string | 'All'>('All');
   const [subjectId, setSubjectId] = useState<string>('science');
   const [selectedCodeBySubject, setSelectedCodeBySubject] = useState<Record<string, string>>({});
   const [drillMode, setDrillMode] = useState<DrillMode>('butterfly');
@@ -91,6 +92,7 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
 
   const handleStageChange = (id: StageId) => {
     setStageId(id);
+    setSelectedGrade('All');
     const nextStage = getStageById(id);
     if (!nextStage.subjects.some((s) => s.id === subjectId)) {
       setSubjectId(nextStage.subjects[0].id);
@@ -102,19 +104,19 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
   const atAGlanceData = useMemo(() => {
     return activeSubject.competencies.map((comp) => {
       const score = scopedSchools.length
-        ? round1(avg(scopedSchools.map((s) => getSchoolCompetencyScore(s, stage, activeSubject, comp.code))))
+        ? round1(avg(scopedSchools.map((s) => getSchoolCompetencyScore(s, stage, activeSubject, comp.code, selectedGrade))))
         : 0;
       return { code: comp.code, title: comp.title, score };
     });
-  }, [activeSubject, scopedSchools, stage]);
+  }, [activeSubject, scopedSchools, stage, selectedGrade]);
 
   // Right chart: Selected Competency (shows single Group Avg bar when all 160 selected, or Zone vs Group Avg)
   const compareAvgData = useMemo(() => {
     const scopeScore = scopedSchools.length
-      ? round1(avg(scopedSchools.map((s) => getSchoolCompetencyScore(s, stage, activeSubject, selectedCode))))
+      ? round1(avg(scopedSchools.map((s) => getSchoolCompetencyScore(s, stage, activeSubject, selectedCode, selectedGrade))))
       : 0;
     const netScore = round1(
-      avg(allSchools.map((s) => getSchoolCompetencyScore(s, stage, activeSubject, selectedCode)))
+      avg(allSchools.map((s) => getSchoolCompetencyScore(s, stage, activeSubject, selectedCode, selectedGrade)))
     );
     if (zoneFilter === 'All') {
       return [{ name: 'Group Avg (160)', score: netScore, fill: activeSubject.color }];
@@ -123,12 +125,12 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
       { name: 'Group Avg (160)', score: netScore, fill: '#94a3b8' },
       { name: `${zoneFilter} Zone`, score: scopeScore, fill: activeSubject.color },
     ];
-  }, [scopedSchools, allSchools, stage, activeSubject, selectedCode, zoneFilter]);
+  }, [scopedSchools, allSchools, stage, activeSubject, selectedCode, zoneFilter, selectedGrade]);
 
   // Bottom chart: By Zone drill-down for the selected competency
   const zoneBars = useMemo(
-    () => getZoneCompetencyBreakdown(allSchools, stage, activeSubject, selectedCode),
-    [allSchools, stage, activeSubject, selectedCode]
+    () => getZoneCompetencyBreakdown(allSchools, stage, activeSubject, selectedCode, selectedGrade),
+    [allSchools, stage, activeSubject, selectedCode, selectedGrade]
   );
 
   // Bottom table & 4-Band Butterfly rows for the selected competency
@@ -145,7 +147,7 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
         );
       })
       .map((s) => {
-        const b = getSchoolCompetencyBands(s, stage, activeSubject, selectedCode);
+        const b = getSchoolCompetencyBands(s, stage, activeSubject, selectedCode, selectedGrade);
         return {
           school: s,
           score: b.score,
@@ -159,7 +161,7 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
         } as ButterflyRow & { score: number };
       })
       .sort((a, b) => a.score - b.score);
-  }, [scopedSchools, stage, activeSubject, selectedCode, searchQuery]);
+  }, [scopedSchools, stage, activeSubject, selectedCode, selectedGrade, searchQuery]);
 
   const butterflyRanked = useMemo(() => {
     return [...schoolRows].sort((a, b) => {
@@ -212,16 +214,29 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
           </p>
         </div>
 
-        <select
-          value={zoneFilter}
-          onChange={(e) => onChangeZone(e.target.value as Zone | 'All')}
-          className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:border-[#114b9e] self-start lg:self-auto"
-        >
-          <option value="All">All India Zones (160)</option>
-          {ZONES.map((z) => (
-            <option key={z} value={z}>{z} Zone</option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+          <select
+            value={selectedGrade}
+            onChange={(e) => setSelectedGrade(e.target.value)}
+            className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:border-[#114b9e]"
+          >
+            <option value="All">All Classes ({stage.gradeRange})</option>
+            {stage.grades.map((g) => (
+              <option key={g} value={g}>{g}</option>
+            ))}
+          </select>
+
+          <select
+            value={zoneFilter}
+            onChange={(e) => onChangeZone(e.target.value as Zone | 'All')}
+            className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:border-[#114b9e]"
+          >
+            <option value="All">All India Zones (160)</option>
+            {ZONES.map((z) => (
+              <option key={z} value={z}>{z} Zone</option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* 5-Stage Selector Tabs */}
@@ -289,7 +304,7 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
           <div className="flex items-center gap-2">
             <span className="text-[15px] font-extrabold">{activeSubject.label}</span>
             <span className="text-[11px] font-semibold bg-white/20 px-2 py-0.5 rounded-full">
-              {stage.label} ({stage.gradeRange})
+              {selectedGrade === 'All' ? `${stage.label} (${stage.gradeRange})` : `${selectedGrade} · ${stage.shortLabel}`}
             </span>
           </div>
 

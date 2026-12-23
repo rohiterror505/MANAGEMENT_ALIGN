@@ -128,12 +128,13 @@ export function getSchoolCompetencyScore(
   school: School,
   stage: LearningStage,
   subject: StageSubjectMeta,
-  competencyCode: string
+  competencyCode: string,
+  selectedGrade: string | 'All' = 'All'
 ): number {
-  const subjRes = getSchoolStageSubjectResult(school, stage, subject, 'All');
+  const subjRes = getSchoolStageSubjectResult(school, stage, subject, selectedGrade);
   const compDef = subject.competencies.find((c) => c.code === competencyCode);
   const offset = compDef?.offset ?? 0;
-  const h = (hashStr(`${school.id}-${stage.id}-${subject.id}-${competencyCode}`) - 0.5) * 8;
+  const h = (hashStr(`${school.id}-${stage.id}-${selectedGrade}-${subject.id}-${competencyCode}`) - 0.5) * 8;
   // Blend slight HOTS factor from school profile so lower-offset harder competencies spread realistically
   const hotsFactor = offset < 0 ? (school.higherOrderPct - 45) * 0.18 : 0;
   return round1(clamp(subjRes.avgScore + offset + h + hotsFactor, 18, 98));
@@ -144,7 +145,8 @@ export function getSchoolCompetencyBands(
   school: School,
   stage: LearningStage,
   subject: StageSubjectMeta,
-  competencyCode: string
+  competencyCode: string,
+  selectedGrade: string | 'All' = 'All'
 ): {
   score: number;
   assessed: number;
@@ -154,9 +156,9 @@ export function getSchoolCompetencyBands(
   goodPct: number;
   excellentPct: number;
 } {
-  const subjRes = getSchoolStageSubjectResult(school, stage, subject, 'All');
-  const score = getSchoolCompetencyScore(school, stage, subject, competencyCode);
-  const h = hashStr(`${school.id}-${stage.id}-${subject.id}-${competencyCode}-bands`);
+  const subjRes = getSchoolStageSubjectResult(school, stage, subject, selectedGrade);
+  const score = getSchoolCompetencyScore(school, stage, subject, competencyCode, selectedGrade);
+  const h = hashStr(`${school.id}-${stage.id}-${selectedGrade}-${subject.id}-${competencyCode}-bands`);
 
   const below40Pct = round1(clamp((70 - score) * 0.98 + (h - 0.5) * 7, 1, 68));
   const below40Count = Math.round((subjRes.assessed * below40Pct) / 100);
@@ -181,12 +183,118 @@ export function getZoneCompetencyBreakdown(
   schools: School[],
   stage: LearningStage,
   subject: StageSubjectMeta,
-  competencyCode: string
+  competencyCode: string,
+  selectedGrade: string | 'All' = 'All'
 ): { zone: Zone; score: number; count: number }[] {
   return ZONES.map((z) => {
     const zSchools = schools.filter((s) => s.zone === z);
     const score = zSchools.length
-      ? round1(avg(zSchools.map((s) => getSchoolCompetencyScore(s, stage, subject, competencyCode))))
+      ? round1(avg(zSchools.map((s) => getSchoolCompetencyScore(s, stage, subject, competencyCode, selectedGrade))))
+      : 0;
+    return { zone: z, score, count: zSchools.length };
+  });
+}
+
+// =========================================================================
+// BLOOM'S TAXONOMY LEVELS (Remember -> Understand -> Apply -> Analyze -> Evaluate -> Create)
+// Exact same stage / subject / 4-band comparison logic as Competency-Wise
+// =========================================================================
+export type BloomLevelKey = 'remember' | 'understand' | 'apply' | 'analyze' | 'evaluate' | 'create';
+
+export interface BloomLevelDef {
+  key: BloomLevelKey;
+  label: string;
+  tier: 'LOTS' | 'HOTS';
+  desc: string;
+  color: string;
+  baseOffset: number;
+}
+
+export const BLOOM_LEVEL_DEFS: BloomLevelDef[] = [
+  { key: 'remember', label: 'Remember', tier: 'LOTS', desc: 'Recall facts, terms, formulas, and core definitions', color: '#f59e0b', baseOffset: 8 },
+  { key: 'understand', label: 'Understand', tier: 'LOTS', desc: 'Explain ideas, interpret meaning, and summarize concepts', color: '#06b6d4', baseOffset: 5 },
+  { key: 'apply', label: 'Apply', tier: 'HOTS', desc: 'Use concepts and procedures in new or real-world tasks', color: '#ec4899', baseOffset: 0 },
+  { key: 'analyze', label: 'Analyze', tier: 'HOTS', desc: 'Break down patterns, compare data, and infer causes', color: '#16a34a', baseOffset: -3 },
+  { key: 'evaluate', label: 'Evaluate', tier: 'HOTS', desc: 'Judge evidence, critique arguments, and justify choices', color: '#7c3aed', baseOffset: -6 },
+  { key: 'create', label: 'Create', tier: 'HOTS', desc: 'Synthesize ideas to design original solutions or models', color: '#2563eb', baseOffset: -9 },
+];
+
+const SUBJECT_BLOOM_ADJUST: Record<string, Record<BloomLevelKey, number>> = {
+  Mathematics: { remember: 0, understand: 0, apply: 4, analyze: 3, evaluate: -1, create: -2 },
+  Physics: { remember: -1, understand: 0, apply: 4, analyze: 3, evaluate: 0, create: -1 },
+  Chemistry: { remember: 2, understand: 1, apply: 1, analyze: 0, evaluate: -1, create: -2 },
+  Science: { remember: 1, understand: 1, apply: 2, analyze: 1, evaluate: -1, create: -1 },
+  EVS: { remember: 2, understand: 2, apply: 1, analyze: -1, evaluate: -1, create: -2 },
+  Language: { remember: -1, understand: 3, apply: -1, analyze: 0, evaluate: 3, create: 3 },
+  Hindi: { remember: 1, understand: 2, apply: -1, analyze: -1, evaluate: 1, create: 1 },
+  'Social Science': { remember: 2, understand: 2, apply: -2, analyze: 2, evaluate: 2, create: -1 },
+};
+
+export function getSchoolBloomScore(
+  school: School,
+  stage: LearningStage,
+  subject: StageSubjectMeta,
+  levelKey: BloomLevelKey,
+  selectedGrade: string | 'All' = 'All'
+): number {
+  const subjRes = getSchoolStageSubjectResult(school, stage, subject, selectedGrade);
+  const def = BLOOM_LEVEL_DEFS.find((b) => b.key === levelKey)!;
+  const subjAdj = SUBJECT_BLOOM_ADJUST[subject.label]?.[levelKey] ?? 0;
+  const h = (hashStr(`${school.id}-${stage.id}-${selectedGrade}-${subject.id}-bloom-${levelKey}`) - 0.5) * 7;
+  // Blend school's natural HOTS tendency into upper cognitive levels
+  const hotsLean = def.tier === 'HOTS' ? (school.higherOrderPct - 45) * 0.22 : (45 - school.higherOrderPct) * 0.06;
+  return round1(clamp(subjRes.avgScore + def.baseOffset + subjAdj + h + hotsLean, 16, 98));
+}
+
+export function getSchoolBloomBands(
+  school: School,
+  stage: LearningStage,
+  subject: StageSubjectMeta,
+  levelKey: BloomLevelKey,
+  selectedGrade: string | 'All' = 'All'
+): {
+  score: number;
+  assessed: number;
+  below40Count: number;
+  below40Pct: number;
+  adequatePct: number;
+  goodPct: number;
+  excellentPct: number;
+} {
+  const subjRes = getSchoolStageSubjectResult(school, stage, subject, selectedGrade);
+  const score = getSchoolBloomScore(school, stage, subject, levelKey, selectedGrade);
+  const h = hashStr(`${school.id}-${stage.id}-${selectedGrade}-${subject.id}-bloom-${levelKey}-bands`);
+
+  const below40Pct = round1(clamp((70 - score) * 0.98 + (h - 0.5) * 7, 1, 68));
+  const below40Count = Math.round((subjRes.assessed * below40Pct) / 100);
+  const rem = 100 - below40Pct;
+  const excShare = clamp((score - 44) / 54, 0.06, 0.68);
+  const excellentPct = round1(rem * excShare * 0.62);
+  const goodPct = round1(rem * clamp(0.38 + (score - 55) * 0.004, 0.25, 0.52));
+  const adequatePct = round1(Math.max(0, rem - excellentPct - goodPct));
+
+  return {
+    score,
+    assessed: subjRes.assessed,
+    below40Count,
+    below40Pct,
+    adequatePct,
+    goodPct,
+    excellentPct,
+  };
+}
+
+export function getZoneBloomBreakdown(
+  schools: School[],
+  stage: LearningStage,
+  subject: StageSubjectMeta,
+  levelKey: BloomLevelKey,
+  selectedGrade: string | 'All' = 'All'
+): { zone: Zone; score: number; count: number }[] {
+  return ZONES.map((z) => {
+    const zSchools = schools.filter((s) => s.zone === z);
+    const score = zSchools.length
+      ? round1(avg(zSchools.map((s) => getSchoolBloomScore(s, stage, subject, levelKey, selectedGrade))))
       : 0;
     return { zone: z, score, count: zSchools.length };
   });

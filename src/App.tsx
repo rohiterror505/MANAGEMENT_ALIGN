@@ -11,6 +11,7 @@ import { ExecutiveOverview } from './components/ExecutiveOverview';
 import { IndiaMapExplorer } from './components/IndiaMapExplorer';
 import { MarksWiseView } from './components/MarksWiseView';
 import { CompetencyWiseView } from './components/CompetencyWiseView';
+import { BloomsLevelsView } from './components/BloomsLevelsView';
 import { CompareView } from './components/CompareView';
 import { CompareTray } from './components/CompareTray';
 
@@ -206,6 +207,16 @@ export function App() {
 
           {activeView === 'competency' && (
             <CompetencyWiseView
+              allSchools={SCHOOLS}
+              zoneFilter={scope.zone}
+              onChangeZone={handleChangeZone}
+              pinnedIds={pinnedIds}
+              onTogglePin={handleTogglePin}
+            />
+          )}
+
+          {activeView === 'blooms' && (
+            <BloomsLevelsView
               allSchools={SCHOOLS}
               zoneFilter={scope.zone}
               onChangeZone={handleChangeZone}

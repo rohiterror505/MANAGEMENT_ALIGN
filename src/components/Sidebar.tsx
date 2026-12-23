@@ -4,6 +4,7 @@ import {
   Map as MapIcon,
   BookOpen,
   Award,
+  Brain,
   GitCompareArrows,
   PanelLeftClose,
   PanelLeftOpen,
@@ -32,6 +33,7 @@ const NAV_ITEMS: {
   { id: 'overview', label: 'Executive Overview', icon: LayoutGrid },
   { id: 'marks', label: 'Marks-Wise Analysis', icon: BookOpen },
   { id: 'competency', label: 'Competency-Wise', icon: Award },
+  { id: 'blooms', label: 'Bloom’s Levels', icon: Brain },
   { id: 'map', label: 'India Map Explorer', icon: MapIcon, badge: '160' },
   { id: 'compare', label: 'Compare Schools', icon: GitCompareArrows },
 ];
