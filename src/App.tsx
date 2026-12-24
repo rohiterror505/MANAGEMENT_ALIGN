@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Menu } from 'lucide-react';
+import { Menu, Info } from 'lucide-react';
 import { SCHOOLS } from './data/schoolsData';
 import { getCommonSubjectsForGrade } from './data/benchmarks';
 import { ActiveView, GradeKey, School, Zone } from './types/school';
@@ -14,11 +14,22 @@ import { CompetencyWiseView } from './components/CompetencyWiseView';
 import { BloomsLevelsView } from './components/BloomsLevelsView';
 import { CompareView } from './components/CompareView';
 import { CompareTray } from './components/CompareTray';
+import { DescriptorsDrawer } from './components/DescriptorsDrawer';
+
+const VIEW_LABELS: Record<ActiveView, string> = {
+  overview: 'Executive Overview',
+  marks: 'Marks-Wise Analysis',
+  competency: 'Competency-Wise',
+  blooms: 'Bloom’s Levels',
+  map: 'India Map Explorer',
+  compare: 'Compare Schools',
+};
 
 export function App() {
   const [activeView, setActiveView] = useState<ActiveView>('marks');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [descriptorsOpen, setDescriptorsOpen] = useState(false);
   const [pinnedIds, setPinnedIds] = useState<string[]>([]);
 
   // Global Scientific Academic Scope — shared across ALL views so NO metric is an arbitrary cumulative avg!
@@ -135,6 +146,36 @@ export function App() {
           sidebarCollapsed ? 'lg:ml-[72px]' : 'lg:ml-[244px]'
         }`}
       >
+        {/* Desktop Top Utility Bar */}
+        <header className="hidden lg:flex sticky top-0 z-30 h-[52px] bg-white/85 backdrop-blur-md border-b border-slate-200/80 px-6 items-center justify-between shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-2 text-xs min-w-0">
+              <span className="font-semibold text-slate-400 whitespace-nowrap">
+                aLIGN Management Suite
+              </span>
+              <span className="text-slate-300">/</span>
+              <span className="font-bold text-slate-800 truncate">
+                {VIEW_LABELS[activeView]}
+              </span>
+            </div>
+            <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold text-[#114b9e] bg-blue-50/90 border border-blue-200/80 px-2.5 py-0.5 rounded-full whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              160 Schools · 4 Zones
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setDescriptorsOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-blue-200/90 bg-white hover:bg-[#114b9e] text-[#114b9e] hover:text-white text-xs font-bold shadow-xs transition-all duration-150 shrink-0"
+            title="Open Descriptors & Guide (i)"
+            aria-label="Open Descriptors & Guide"
+          >
+            <Info className="w-3.5 h-3.5" />
+            <span>Descriptors</span>
+          </button>
+        </header>
+
         {/* Mobile Top Bar */}
         <header className="lg:hidden sticky top-0 z-40 h-14 bg-[#114b9e] text-white px-4 flex items-center justify-between shadow-sm">
           <button
@@ -147,7 +188,20 @@ export function App() {
           <div className="bg-white rounded-md px-2 py-1 flex items-center shadow-sm">
             <AlignLogo className="h-[22px]" />
           </div>
-          <span className="text-[10.5px] font-semibold text-blue-100">{scope.grade}</span>
+          <div className="flex items-center gap-2">
+            <span className="hidden sm:inline text-[10.5px] font-semibold text-blue-100">
+              {scope.grade}
+            </span>
+            <button
+              type="button"
+              onClick={() => setDescriptorsOpen(true)}
+              className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 flex items-center justify-center text-white transition-colors"
+              aria-label="Open Descriptors & Guide"
+              title="Descriptors & Guide"
+            >
+              <Info className="w-4 h-4" />
+            </button>
+          </div>
         </header>
 
         {/* Global Scientific Scope Filter Bar (Grade + Common Subjects + Zone) */}
@@ -165,7 +219,8 @@ export function App() {
 
         {/* Active View Body */}
         <main
-          className={`flex-1 p-4 sm:p-5 lg:p-6 max-w-[1600px] w-full mx-auto ${
+          key={activeView}
+          className={`flex-1 p-4 sm:p-5 lg:p-6 max-w-[1600px] w-full mx-auto animate-fade-in ${
             pinnedIds.length > 0 && activeView !== 'compare' ? 'pb-24' : ''
           }`}
         >
@@ -253,6 +308,13 @@ export function App() {
           onCompare={() => handleNavigate('compare')}
         />
       )}
+
+      {/* Descriptors & Guide Drawer */}
+      <DescriptorsDrawer
+        open={descriptorsOpen}
+        onClose={() => setDescriptorsOpen(false)}
+        activeView={activeView}
+      />
     </div>
   );
 }

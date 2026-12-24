@@ -32,7 +32,7 @@ export const ScientificScopeBar: React.FC<ScientificScopeBarProps> = ({
   const summaryLabel = formatSubjectLabel(scope.grade, scope.subjects);
 
   return (
-    <div className="bg-white/95 backdrop-blur-sm border-b border-slate-200 px-3 sm:px-5 lg:px-6 py-2 sticky top-14 lg:top-0 z-30 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+    <div className="bg-white/95 backdrop-blur-sm border-b border-slate-200 px-3 sm:px-5 lg:px-6 py-2 sticky top-14 lg:top-[52px] z-20 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
       <div className="max-w-[1600px] mx-auto space-y-2">
         {/* Compact Single Row */}
         <div className="flex flex-wrap items-center justify-between gap-2">
