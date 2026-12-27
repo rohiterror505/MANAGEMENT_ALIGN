@@ -24,7 +24,14 @@ import { School, Zone } from '../types/school';
 import { STATE_TO_ZONE, ZONE_COLORS } from '../data/benchmarks';
 import { getStageById, LEARNING_STAGES, StageId } from '../data/stages';
 import { avg, round1, ZONES } from '../utils/analytics';
-import { getSchoolStageSubjectResult } from '../utils/stageAnalytics';
+import {
+  BLOOM_LEVEL_DEFS,
+  BloomLevelKey,
+  getSchoolBloomBands,
+  getSchoolCompetencyBands,
+  getSchoolStageSubjectResult,
+} from '../utils/stageAnalytics';
+import { ReportMode } from './Sidebar';
 import { FourBandBar } from './FourBandBar';
 import { ViewTabs } from './ViewTabs';
 
@@ -39,6 +46,10 @@ interface IndiaMapExplorerProps {
   pinnedIds: string[];
   onTogglePin: (id: string) => void;
   onOpenCompare: () => void;
+  mode?: ReportMode;
+  onChangeMode?: (mode: ReportMode) => void;
+  stageId?: StageId;
+  onChangeStage?: (id: StageId) => void;
 }
 
 const METRIC_OPTIONS: { id: MapMetric; label: string; unit: string }[] = [
@@ -81,13 +92,26 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
   pinnedIds,
   onTogglePin,
   onOpenCompare,
+  mode: controlledMode,
+  onChangeMode,
+  stageId: controlledStageId,
+  onChangeStage,
 }) => {
   const selectedZone = initialZone;
   const setSelectedZone = (z: Zone | 'All') => onChangeZone(z);
   const [activeTab, setActiveTab] = useState<MapTab>('map');
-  const [stageId, setStageId] = useState<StageId>('secondary');
+  const [localMode, setLocalMode] = useState<ReportMode>('marks');
+  const mode = controlledMode ?? localMode;
+  const setMode = (m: ReportMode) => {
+    if (onChangeMode) onChangeMode(m);
+    else setLocalMode(m);
+  };
+  const [localStageId, setLocalStageId] = useState<StageId>('secondary');
+  const stageId = controlledStageId ?? localStageId;
   const [selectedGrade, setSelectedGrade] = useState<string | 'All'>('All');
   const [subjectFilter, setSubjectFilter] = useState<string>('All');
+  const [competencyCode, setCompetencyCode] = useState<string>('');
+  const [bloomLevel, setBloomLevel] = useState<BloomLevelKey>('apply');
   const [selectedStateId, setSelectedStateId] = useState<string | null>(null);
   const [colorMode, setColorMode] = useState<'zone' | 'heatmap'>('zone');
   const [metric, setMetric] = useState<MapMetric>('avgScore');
@@ -97,13 +121,33 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
 
   const stage = useMemo(() => getStageById(stageId), [stageId]);
 
-  const handleStageChange = (id: StageId) => {
-    setStageId(id);
+  React.useEffect(() => {
     setSelectedGrade('All');
     setSubjectFilter('All');
+    setCompetencyCode('');
+  }, [stageId]);
+
+  const activeSubject = useMemo(
+    () => (subjectFilter === 'All' ? stage.subjects[0] : stage.subjects.find((s) => s.id === subjectFilter) ?? stage.subjects[0]),
+    [stage, subjectFilter]
+  );
+
+  const activeCompCode = useMemo(() => {
+    if (competencyCode && activeSubject.competencies.some((c) => c.code === competencyCode)) {
+      return competencyCode;
+    }
+    return activeSubject.competencies[0]?.code ?? '';
+  }, [activeSubject, competencyCode]);
+
+  const handleStageChange = (id: StageId) => {
+    if (onChangeStage) onChangeStage(id);
+    else setLocalStageId(id);
+    setSelectedGrade('All');
+    setSubjectFilter('All');
+    setCompetencyCode('');
   };
 
-  // Compute exact Marks-Wise metrics per school for the selected (Stage, Class, Subject)
+  // Compute exact metrics per school for Marks-Wise, Competency-Wise, or Bloom's Levels
   const schoolStatsMap = useMemo(() => {
     const activeSubjects = subjectFilter === 'All' ? stage.subjects : stage.subjects.filter((s) => s.id === subjectFilter);
     const map = new Map<
@@ -111,6 +155,34 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
       { avgScore: number; below40Pct: number; band41_60Pct: number; band61_80Pct: number; excellentPct: number; boysAvg: number; girlsAvg: number; yoyGrowth: number }
     >();
     for (const s of schools) {
+      if (mode === 'competency') {
+        const compBands = getSchoolCompetencyBands(s, stage, activeSubject, activeCompCode, selectedGrade);
+        map.set(s.id, {
+          avgScore: compBands.score,
+          below40Pct: compBands.below40Pct,
+          band41_60Pct: compBands.adequatePct,
+          band61_80Pct: compBands.goodPct,
+          excellentPct: compBands.excellentPct,
+          boysAvg: compBands.score,
+          girlsAvg: compBands.score,
+          yoyGrowth: s.yoyGrowth,
+        });
+        continue;
+      }
+      if (mode === 'blooms') {
+        const bloomBands = getSchoolBloomBands(s, stage, activeSubject, bloomLevel, selectedGrade);
+        map.set(s.id, {
+          avgScore: bloomBands.score,
+          below40Pct: bloomBands.below40Pct,
+          band41_60Pct: bloomBands.adequatePct,
+          band61_80Pct: bloomBands.goodPct,
+          excellentPct: bloomBands.excellentPct,
+          boysAvg: bloomBands.score,
+          girlsAvg: bloomBands.score,
+          yoyGrowth: s.yoyGrowth,
+        });
+        continue;
+      }
       let assessed = 0;
       let wAvg = 0;
       let wB40 = 0;
@@ -143,7 +215,7 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
       });
     }
     return map;
-  }, [schools, stage, selectedGrade, subjectFilter]);
+  }, [schools, stage, selectedGrade, subjectFilter, mode, activeSubject, activeCompCode, bloomLevel]);
 
   const getMetricVal = (s: School) => schoolStatsMap.get(s.id)?.[metric] ?? 0;
 
@@ -235,13 +307,49 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
     <div className="space-y-4">
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
-          <h1 className="text-[22px] font-bold text-[#114b9e] tracking-tight">India Map Explorer — Marks-Wise</h1>
+          <h1 className="text-[22px] font-bold text-[#114b9e] tracking-tight">
+            India Map Explorer —{' '}
+            {mode === 'marks'
+              ? 'Marks-Wise'
+              : mode === 'competency'
+              ? 'Competency-Wise'
+              : 'Bloom’s Levels'}
+          </h1>
           <p className="text-[13px] text-slate-500 mt-0.5">
-            <b className="text-slate-800">{selectedGrade === 'All' ? `${stage.shortLabel} (${stage.gradeRange})` : `${selectedGrade} · ${stage.shortLabel}`} · {activeSubjectLabel}</b> — Click any Zone or State to filter all 160 schools
+            <b className="text-slate-800">
+              {selectedGrade === 'All' ? `${stage.shortLabel} (${stage.gradeRange})` : `${selectedGrade} · ${stage.shortLabel}`}
+              {' · '}
+              {mode === 'marks' ? activeSubjectLabel : activeSubject.label}
+              {mode === 'competency' && activeCompCode ? ` · ${activeCompCode}` : ''}
+              {mode === 'blooms' ? ` · ${BLOOM_LEVEL_DEFS.find((b) => b.key === bloomLevel)?.label ?? bloomLevel}` : ''}
+            </b>{' '}
+            — Click any Zone or State to filter all 160 schools
           </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <div className="inline-flex bg-white border border-slate-200 rounded-lg p-0.5 shadow-xs">
+            {(
+              [
+                { id: 'marks', label: 'Marks' },
+                { id: 'competency', label: 'Competency' },
+                { id: 'blooms', label: 'Bloom’s' },
+              ] as { id: ReportMode; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                onClick={() => setMode(opt.id)}
+                className={`px-2.5 py-1 rounded-md text-[11.5px] font-bold transition-colors ${
+                  mode === opt.id
+                    ? 'bg-[#114b9e] text-white'
+                    : 'text-slate-600 hover:bg-blue-50 hover:text-[#114b9e]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           <select value={stageId} onChange={(e) => handleStageChange(e.target.value as StageId)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800">
             {LEARNING_STAGES.map((st) => <option key={st.id} value={st.id}>{st.shortLabel} ({st.gradeRange})</option>)}
           </select>
@@ -251,10 +359,26 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
             {stage.grades.map((g) => <option key={g} value={g}>{g}</option>)}
           </select>
 
-          <select value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800">
-            <option value="All">All Common Subjects</option>
+          <select value={mode === 'marks' ? subjectFilter : activeSubject.id} onChange={(e) => setSubjectFilter(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800">
+            {mode === 'marks' && <option value="All">All Common Subjects</option>}
             {stage.subjects.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </select>
+
+          {mode === 'competency' && (
+            <select value={activeCompCode} onChange={(e) => setCompetencyCode(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800">
+              {activeSubject.competencies.map((c) => (
+                <option key={c.code} value={c.code}>{c.code}</option>
+              ))}
+            </select>
+          )}
+
+          {mode === 'blooms' && (
+            <select value={bloomLevel} onChange={(e) => setBloomLevel(e.target.value as BloomLevelKey)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800">
+              {BLOOM_LEVEL_DEFS.map((b) => (
+                <option key={b.key} value={b.key}>{b.label} ({b.tier})</option>
+              ))}
+            </select>
+          )}
 
           <div className="inline-flex bg-white border border-slate-200 rounded-lg p-1 shadow-xs">
             <button onClick={() => setColorMode('zone')} className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 ${colorMode === 'zone' ? 'bg-[#114b9e] text-white' : 'text-slate-600'}`}>

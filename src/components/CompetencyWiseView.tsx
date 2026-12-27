@@ -19,10 +19,11 @@ import {
   AlertTriangle,
   ArrowUpNarrowWide,
   ArrowDownWideNarrow,
+  MapPin,
 } from 'lucide-react';
 import { School, Zone } from '../types/school';
 import { ZONE_COLORS } from '../data/benchmarks';
-import { getStageById, LEARNING_STAGES, StageId } from '../data/stages';
+import { getStageById, StageId } from '../data/stages';
 import { avg, round1, ZONES } from '../utils/analytics';
 import {
   getSchoolCompetencyBands,
@@ -38,6 +39,9 @@ interface CompetencyWiseViewProps {
   onChangeZone: (z: Zone | 'All') => void;
   pinnedIds: string[];
   onTogglePin: (id: string) => void;
+  stageId?: StageId;
+  onChangeStage?: (id: StageId) => void;
+  onOpenMap?: () => void;
 }
 
 type DrillMode = 'zones' | 'schools' | 'butterfly';
@@ -48,8 +52,12 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
   onChangeZone,
   pinnedIds,
   onTogglePin,
+  stageId: controlledStageId,
+  onChangeStage,
+  onOpenMap,
 }) => {
-  const [stageId, setStageId] = useState<StageId>('preparatory');
+  const [localStageId, setLocalStageId] = useState<StageId>('preparatory');
+  const stageId = controlledStageId ?? localStageId;
   const [selectedGrade, setSelectedGrade] = useState<string | 'All'>('All');
   const [subjectId, setSubjectId] = useState<string>('science');
   const [selectedCodeBySubject, setSelectedCodeBySubject] = useState<Record<string, string>>({});
@@ -57,6 +65,15 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
   const [hoveredRowId, setHoveredRowId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+
+  React.useEffect(() => {
+    setSelectedGrade('All');
+    const nextStage = getStageById(stageId);
+    if (!nextStage.subjects.some((s) => s.id === subjectId)) {
+      setSubjectId(nextStage.subjects[0].id);
+    }
+    setSearchQuery('');
+  }, [stageId]);
 
   const stage = useMemo(() => getStageById(stageId), [stageId]);
 
@@ -90,15 +107,7 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
     [activeSubject, selectedCode]
   );
 
-  const handleStageChange = (id: StageId) => {
-    setStageId(id);
-    setSelectedGrade('All');
-    const nextStage = getStageById(id);
-    if (!nextStage.subjects.some((s) => s.id === subjectId)) {
-      setSubjectId(nextStage.subjects[0].id);
-    }
-    setSearchQuery('');
-  };
+  // Stages now live in the sidebar tree
 
   // Left chart: All competencies for the active Subject at a glance
   const atAGlanceData = useMemo(() => {
@@ -236,31 +245,15 @@ export const CompetencyWiseView: React.FC<CompetencyWiseViewProps> = ({
               <option key={z} value={z}>{z} Zone</option>
             ))}
           </select>
-        </div>
-      </div>
 
-      {/* 5-Stage Selector Tabs */}
-      <div className="max-w-full overflow-x-auto">
-        <div className="inline-flex flex-nowrap items-center gap-1 bg-white border border-slate-200 rounded-xl p-1 shadow-xs">
-          {LEARNING_STAGES.map((st) => {
-            const active = st.id === stageId;
-            return (
-              <button
-                key={st.id}
-                onClick={() => handleStageChange(st.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
-                  active
-                    ? 'bg-[#114b9e] text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-blue-50 hover:text-[#114b9e]'
-                }`}
-              >
-                {st.shortLabel}{' '}
-                <span className={`font-semibold ${active ? 'text-blue-200' : 'text-slate-400'}`}>
-                  ({st.gradeRange})
-                </span>
-              </button>
-            );
-          })}
+          {onOpenMap && (
+            <button
+              onClick={onOpenMap}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-[#114b9e] text-[#114b9e] hover:text-white text-xs font-bold transition-colors"
+            >
+              <MapPin className="w-3.5 h-3.5" /> India Map
+            </button>
+          )}
         </div>
       </div>
 

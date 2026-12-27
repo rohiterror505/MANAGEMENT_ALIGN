@@ -21,10 +21,11 @@ import {
   BookOpen,
   ArrowUpNarrowWide,
   ArrowDownWideNarrow,
+  MapPin,
 } from 'lucide-react';
 import { Board, School, Zone } from '../types/school';
 import { ZONE_COLORS } from '../data/benchmarks';
-import { getStageById, LEARNING_STAGES, StageId, StageSubjectMeta } from '../data/stages';
+import { getStageById, StageId, StageSubjectMeta } from '../data/stages';
 import { avg, round1, ZONES } from '../utils/analytics';
 import {
   getSchoolStageSubjectResult,
@@ -42,6 +43,9 @@ interface MarksWiseViewProps {
   onChangeZone: (z: Zone | 'All') => void;
   pinnedIds: string[];
   onTogglePin: (id: string) => void;
+  stageId?: StageId;
+  onChangeStage?: (id: StageId) => void;
+  onOpenMap?: () => void;
 }
 
 export const MarksWiseView: React.FC<MarksWiseViewProps> = ({
@@ -50,14 +54,24 @@ export const MarksWiseView: React.FC<MarksWiseViewProps> = ({
   onChangeZone,
   pinnedIds,
   onTogglePin,
+  stageId: controlledStageId,
+  onChangeStage,
+  onOpenMap,
 }) => {
   const [subTab, setSubTab] = useState<MarksSubTab>('subjects');
-  const [stageId, setStageId] = useState<StageId>('secondary');
+  const [localStageId, setLocalStageId] = useState<StageId>('secondary');
+  const stageId = controlledStageId ?? localStageId;
   const [selectedGrade, setSelectedGrade] = useState<string | 'All'>('All');
   const [drillSubjectId, setDrillSubjectId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [boardFilter, setBoardFilter] = useState<Board | 'All'>('All');
   const [sortBy, setSortBy] = useState<'risk' | 'lowAvg' | 'highAvg'>('risk');
+
+  React.useEffect(() => {
+    setSelectedGrade('All');
+    setDrillSubjectId(null);
+    setSearchQuery('');
+  }, [stageId]);
 
   const stage = useMemo(() => getStageById(stageId), [stageId]);
 
@@ -71,12 +85,12 @@ export const MarksWiseView: React.FC<MarksWiseViewProps> = ({
     return stage.subjects.find((s) => s.id === drillSubjectId) ?? null;
   }, [stage, drillSubjectId]);
 
-  const handleStageChange = (id: StageId) => {
-    setStageId(id);
-    setSelectedGrade('All');
-    setDrillSubjectId(null);
-    setSearchQuery('');
-  };
+  // Keep sub-tab switch bar clean now that 5 stages live in the sidebar
+  const stageBadge = (
+    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#114b9e] bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg">
+      {stage.label} ({stage.gradeRange})
+    </span>
+  );
 
   // Summary cards for ALL common subjects in the active Stage & Class
   const subjectCards = useMemo(() => {
@@ -216,34 +230,21 @@ export const MarksWiseView: React.FC<MarksWiseViewProps> = ({
               <option key={z} value={z}>{z} Zone</option>
             ))}
           </select>
+
+          {onOpenMap && (
+            <button
+              onClick={onOpenMap}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-[#114b9e] text-[#114b9e] hover:text-white text-xs font-bold transition-colors"
+            >
+              <MapPin className="w-3.5 h-3.5" /> India Map
+            </button>
+          )}
         </div>
       </div>
 
-      {/* 5-Stage Selector Tabs + Marks-Wise Mode Switch */}
-      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
-        <div className="max-w-full overflow-x-auto">
-          <div className="inline-flex flex-nowrap items-center gap-1 bg-white border border-slate-200 rounded-xl p-1 shadow-xs">
-            {LEARNING_STAGES.map((st) => {
-              const active = st.id === stageId;
-              return (
-                <button
-                  key={st.id}
-                  onClick={() => handleStageChange(st.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
-                    active
-                      ? 'bg-[#114b9e] text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-blue-50 hover:text-[#114b9e]'
-                  }`}
-                >
-                  {st.shortLabel}{' '}
-                  <span className={`font-semibold ${active ? 'text-blue-200' : 'text-slate-400'}`}>
-                    ({st.gradeRange})
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+      {/* Active Stage Badge + Marks-Wise Mode Switch (stages are in sidebar) */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+        {stageBadge}
 
         <ViewTabs<MarksSubTab>
           activeTab={subTab}

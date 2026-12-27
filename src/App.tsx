@@ -3,8 +3,9 @@ import { Menu, Info } from 'lucide-react';
 import { SCHOOLS } from './data/schoolsData';
 import { getCommonSubjectsForGrade } from './data/benchmarks';
 import { ActiveView, GradeKey, School, Zone } from './types/school';
+import { getStageById, StageId } from './data/stages';
 import { AcademicScope, computeScopedSchools } from './utils/academicScope';
-import { Sidebar } from './components/Sidebar';
+import { ReportMode, Sidebar } from './components/Sidebar';
 import { AlignLogo } from './components/AlignLogo';
 import { ScientificScopeBar } from './components/ScientificScopeBar';
 import { ExecutiveOverview } from './components/ExecutiveOverview';
@@ -27,6 +28,8 @@ const VIEW_LABELS: Record<ActiveView, string> = {
 
 export function App() {
   const [activeView, setActiveView] = useState<ActiveView>('marks');
+  const [selectedStage, setSelectedStage] = useState<StageId>('secondary');
+  const [mapMode, setMapMode] = useState<ReportMode>('marks');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [descriptorsOpen, setDescriptorsOpen] = useState(false);
@@ -105,6 +108,29 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleSelectReportStage = (mode: ReportMode, stageId: StageId) => {
+    setSelectedStage(stageId);
+    setMapMode(mode);
+    setActiveView(mode);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSelectReportMap = (mode: ReportMode) => {
+    setMapMode(mode);
+    setActiveView('map');
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const activeStageMeta = getStageById(selectedStage);
+  const breadcrumbSub =
+    activeView === 'marks' || activeView === 'competency' || activeView === 'blooms'
+      ? `${activeStageMeta.shortLabel} (${activeStageMeta.gradeRange})`
+      : activeView === 'map'
+      ? `${mapMode === 'marks' ? 'Marks-Wise' : mapMode === 'competency' ? 'Competency-Wise' : 'Bloom’s'} · ${activeStageMeta.shortLabel}`
+      : null;
+
   // Marks-Wise, Competency-Wise, Map & Compare have their own 5-Stage (1-2, 3-5, 6-8, 9-10, 11-12) controls
   const showGlobalScopeBar = activeView === 'overview';
 
@@ -114,7 +140,11 @@ export function App() {
       <div className="hidden lg:block">
         <Sidebar
           activeView={activeView}
+          selectedStage={selectedStage}
+          mapMode={mapMode}
           onSelectView={(v) => handleNavigate(v)}
+          onSelectReportStage={handleSelectReportStage}
+          onSelectReportMap={handleSelectReportMap}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
           pinnedCount={pinnedIds.length}
@@ -131,7 +161,11 @@ export function App() {
           <div className="relative z-10">
             <Sidebar
               activeView={activeView}
+              selectedStage={selectedStage}
+              mapMode={mapMode}
               onSelectView={(v) => handleNavigate(v)}
+              onSelectReportStage={handleSelectReportStage}
+              onSelectReportMap={handleSelectReportMap}
               collapsed={false}
               onToggleCollapse={() => setMobileMenuOpen(false)}
               pinnedCount={pinnedIds.length}
@@ -143,7 +177,7 @@ export function App() {
       {/* Main Content Area */}
       <div
         className={`flex-1 flex flex-col min-w-0 min-h-screen transition-all duration-200 ${
-          sidebarCollapsed ? 'lg:ml-[72px]' : 'lg:ml-[244px]'
+          sidebarCollapsed ? 'lg:ml-[72px]' : 'lg:ml-[264px]'
         }`}
       >
         {/* Desktop Top Utility Bar */}
@@ -151,12 +185,20 @@ export function App() {
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex items-center gap-2 text-xs min-w-0">
               <span className="font-semibold text-slate-400 whitespace-nowrap">
-                aLIGN Management Suite
+                {activeView === 'overview' ? 'aLIGN Management Suite' : 'Management Report'}
               </span>
               <span className="text-slate-300">/</span>
               <span className="font-bold text-slate-800 truncate">
                 {VIEW_LABELS[activeView]}
               </span>
+              {breadcrumbSub && (
+                <>
+                  <span className="text-slate-300">/</span>
+                  <span className="font-semibold text-[#114b9e] whitespace-nowrap">
+                    {breadcrumbSub}
+                  </span>
+                </>
+              )}
             </div>
             <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold text-[#114b9e] bg-blue-50/90 border border-blue-200/80 px-2.5 py-0.5 rounded-full whitespace-nowrap">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
@@ -247,6 +289,10 @@ export function App() {
               pinnedIds={pinnedIds}
               onTogglePin={handleTogglePin}
               onOpenCompare={() => handleNavigate('compare')}
+              mode={mapMode}
+              onChangeMode={setMapMode}
+              stageId={selectedStage}
+              onChangeStage={setSelectedStage}
             />
           )}
 
@@ -257,6 +303,9 @@ export function App() {
               onChangeZone={handleChangeZone}
               pinnedIds={pinnedIds}
               onTogglePin={handleTogglePin}
+              stageId={selectedStage}
+              onChangeStage={setSelectedStage}
+              onOpenMap={() => handleSelectReportMap('marks')}
             />
           )}
 
@@ -267,6 +316,9 @@ export function App() {
               onChangeZone={handleChangeZone}
               pinnedIds={pinnedIds}
               onTogglePin={handleTogglePin}
+              stageId={selectedStage}
+              onChangeStage={setSelectedStage}
+              onOpenMap={() => handleSelectReportMap('competency')}
             />
           )}
 
@@ -277,6 +329,9 @@ export function App() {
               onChangeZone={handleChangeZone}
               pinnedIds={pinnedIds}
               onTogglePin={handleTogglePin}
+              stageId={selectedStage}
+              onChangeStage={setSelectedStage}
+              onOpenMap={() => handleSelectReportMap('blooms')}
             />
           )}
 
