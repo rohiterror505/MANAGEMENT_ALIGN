@@ -22,7 +22,7 @@ import {
 } from 'recharts';
 import { School, Zone } from '../types/school';
 import { STATE_TO_ZONE, ZONE_COLORS } from '../data/benchmarks';
-import { getStageById, LEARNING_STAGES, StageId } from '../data/stages';
+import { getStageById, StageId } from '../data/stages';
 import { avg, round1, ZONES } from '../utils/analytics';
 import {
   BLOOM_LEVEL_DEFS,
@@ -139,13 +139,7 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
     return activeSubject.competencies[0]?.code ?? '';
   }, [activeSubject, competencyCode]);
 
-  const handleStageChange = (id: StageId) => {
-    if (onChangeStage) onChangeStage(id);
-    else setLocalStageId(id);
-    setSelectedGrade('All');
-    setSubjectFilter('All');
-    setCompetencyCode('');
-  };
+  // Stages are selected from the sidebar tree
 
   // Compute exact metrics per school for Marks-Wise, Competency-Wise, or Bloom's Levels
   const schoolStatsMap = useMemo(() => {
@@ -350,9 +344,9 @@ export const IndiaMapExplorer: React.FC<IndiaMapExplorerProps> = ({
             ))}
           </div>
 
-          <select value={stageId} onChange={(e) => handleStageChange(e.target.value as StageId)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800">
-            {LEARNING_STAGES.map((st) => <option key={st.id} value={st.id}>{st.shortLabel} ({st.gradeRange})</option>)}
-          </select>
+          <span className="inline-flex items-center px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-bold text-[#114b9e]">
+            {stage.shortLabel} ({stage.gradeRange})
+          </span>
 
           <select value={selectedGrade} onChange={(e) => setSelectedGrade(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800">
             <option value="All">All Classes ({stage.gradeRange})</option>

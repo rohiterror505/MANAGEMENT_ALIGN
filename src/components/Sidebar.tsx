@@ -33,7 +33,8 @@ interface SidebarProps {
   mapMode: ReportMode;
   onSelectView: (view: ActiveView) => void;
   onSelectReportStage: (mode: ReportMode, stageId: StageId) => void;
-  onSelectReportMap: (mode: ReportMode) => void;
+  onSelectReportMap: (mode: ReportMode, stageId?: StageId) => void;
+  onSelectCompareStage: (stageId: StageId) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
   pinnedCount: number;
@@ -88,6 +89,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectView,
   onSelectReportStage,
   onSelectReportMap,
+  onSelectCompareStage,
   collapsed,
   onToggleCollapse,
   pinnedCount,
@@ -111,6 +113,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [expandedModule, setExpandedModule] = useState<ReportMode | null>(
     activeModule ?? 'marks'
   );
+  const [expandedMapModule, setExpandedMapModule] = useState<ReportMode | null>(
+    activeView === 'map' ? mapMode : null
+  );
+  const [compareExpanded, setCompareExpanded] = useState(activeView === 'compare');
   const [assessmentExpanded, setAssessmentExpanded] = useState(false);
   const [settingsExpanded, setSettingsExpanded] = useState(false);
   const [toastLabel, setToastLabel] = useState<string | null>(null);
@@ -121,7 +127,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       setMgmtExpanded(true);
     }
     if (activeModule) setExpandedModule(activeModule);
-  }, [isInManagementReport, activeModule]);
+    if (activeView === 'map') setExpandedMapModule(mapMode);
+    if (activeView === 'compare') setCompareExpanded(true);
+  }, [isInManagementReport, activeModule, activeView, mapMode]);
 
   const showPreviewNotice = (label: string) => {
     setToastLabel(label);
@@ -366,29 +374,72 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                     );
                                   })}
 
-                                  {/* India Map for this module */}
+                                  {/* India Map for this module (expandable with 5 stages) */}
                                   {(() => {
                                     const isMapActive =
                                       activeView === 'map' && mapMode === mod.id;
+                                    const isMapOpen = expandedMapModule === mod.id;
                                     return (
                                       <div className="relative pt-0.5">
                                         {isMapActive && (
                                           <span className="absolute -left-[16.5px] top-[11px] w-2 h-2 rounded-full bg-amber-300 shadow-[0_0_0_3px_rgba(252,211,77,0.28)]" />
                                         )}
                                         <button
-                                          onClick={() => onSelectReportMap(mod.id)}
+                                          onClick={() => {
+                                            if (isMapOpen && isMapActive) {
+                                              setExpandedMapModule(null);
+                                            } else {
+                                              setExpandedMapModule(mod.id);
+                                              onSelectReportMap(mod.id, selectedStage);
+                                            }
+                                          }}
                                           className={`w-full flex items-center gap-1.5 px-2 py-1 rounded-md text-[11.5px] transition-all text-left ${
                                             isMapActive
                                               ? 'text-amber-200 font-semibold bg-white/14'
                                               : 'text-blue-100/80 hover:text-amber-200 hover:bg-white/8'
                                           }`}
+                                          aria-expanded={isMapOpen}
                                         >
                                           <MapPin className="w-3 h-3 shrink-0" />
                                           <span className="truncate flex-1">India Map</span>
                                           <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-white/15 text-blue-50">
                                             160
                                           </span>
+                                          {isMapOpen ? (
+                                            <ChevronUp className="w-3 h-3 opacity-80 shrink-0" />
+                                          ) : (
+                                            <ChevronDown className="w-3 h-3 opacity-80 shrink-0" />
+                                          )}
                                         </button>
+
+                                        {isMapOpen && (
+                                          <div className="relative mt-0.5 ml-[10px] pl-3 border-l border-amber-300/30 space-y-0.5 pb-1">
+                                            {LEARNING_STAGES.map((st) => {
+                                              const isMapStageActive =
+                                                isMapActive && selectedStage === st.id;
+                                              return (
+                                                <div key={st.id} className="relative">
+                                                  {isMapStageActive && (
+                                                    <span className="absolute -left-[16px] top-[9px] w-1.5 h-1.5 rounded-full bg-amber-300 shadow-[0_0_0_2px_rgba(252,211,77,0.3)]" />
+                                                  )}
+                                                  <button
+                                                    onClick={() => onSelectReportMap(mod.id, st.id)}
+                                                    className={`w-full flex items-center justify-between px-2 py-1 rounded-md text-[11px] transition-all text-left ${
+                                                      isMapStageActive
+                                                        ? 'text-amber-200 font-semibold bg-white/12'
+                                                        : 'text-blue-100/70 hover:text-amber-100 hover:bg-white/8'
+                                                    }`}
+                                                  >
+                                                    <span className="truncate">{st.shortLabel}</span>
+                                                    <span className="text-[9px] font-semibold shrink-0 ml-1 opacity-80">
+                                                      {st.gradeRange}
+                                                    </span>
+                                                  </button>
+                                                </div>
+                                              );
+                                            })}
+                                          </div>
+                                        )}
                                       </div>
                                     );
                                   })()}
@@ -398,18 +449,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           );
                         })}
 
-                        {/* Compare Schools */}
+                        {/* Compare Schools (expandable with 5 stages, matching others) */}
                         <div className="relative">
                           {activeView === 'compare' && (
                             <span className="absolute -left-[18.5px] top-[12px] w-2 h-2 rounded-full bg-white shadow-[0_0_0_3px_rgba(255,255,255,0.22)]" />
                           )}
                           <button
-                            onClick={() => onSelectView('compare')}
+                            onClick={() => {
+                              if (compareExpanded && activeView === 'compare') {
+                                setCompareExpanded(false);
+                              } else {
+                                setCompareExpanded(true);
+                                onSelectCompareStage(selectedStage);
+                              }
+                            }}
                             className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-[12.5px] transition-all ${
                               activeView === 'compare'
                                 ? 'text-white font-semibold bg-white/12'
                                 : 'text-blue-100/85 hover:text-white hover:bg-white/8 font-medium'
                             }`}
+                            aria-expanded={compareExpanded}
                           >
                             <GitCompareArrows className="w-3.5 h-3.5 shrink-0 opacity-90" />
                             <span className="truncate flex-1 text-left">Compare Schools</span>
@@ -418,7 +477,45 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 {pinnedCount}
                               </span>
                             )}
+                            {compareExpanded ? (
+                              <ChevronUp className="w-3 h-3 text-blue-100/80 shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-3 h-3 text-blue-100/80 shrink-0" />
+                            )}
                           </button>
+
+                          {compareExpanded && (
+                            <div className="relative mt-0.5 ml-[10px] pl-3 border-l border-white/20 space-y-0.5 pb-1">
+                              {LEARNING_STAGES.map((st) => {
+                                const isStageActive =
+                                  activeView === 'compare' && selectedStage === st.id;
+                                return (
+                                  <div key={st.id} className="relative">
+                                    {isStageActive && (
+                                      <span className="absolute -left-[16.5px] top-[10px] w-2 h-2 rounded-full bg-white shadow-[0_0_0_3px_rgba(255,255,255,0.22)]" />
+                                    )}
+                                    <button
+                                      onClick={() => onSelectCompareStage(st.id)}
+                                      className={`w-full flex items-center justify-between px-2 py-1 rounded-md text-[11.5px] transition-all text-left ${
+                                        isStageActive
+                                          ? 'text-white font-semibold bg-white/12'
+                                          : 'text-blue-100/75 hover:text-white hover:bg-white/8'
+                                      }`}
+                                    >
+                                      <span className="truncate">{st.shortLabel}</span>
+                                      <span
+                                        className={`text-[9.5px] font-semibold shrink-0 ml-1 ${
+                                          isStageActive ? 'text-white' : 'text-blue-200/70'
+                                        }`}
+                                      >
+                                        {st.gradeRange}
+                                      </span>
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       </div>
                     )}

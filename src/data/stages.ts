@@ -32,14 +32,14 @@ export interface LearningStage {
 }
 
 export const SUBJECT_COLORS: Record<string, { color: string; softBg: string; textColor: string }> = {
-  Language: { color: '#f97316', softBg: '#fff7ed', textColor: '#c2410c' },
-  Hindi: { color: '#e11d48', softBg: '#fff1f2', textColor: '#be123c' },
-  Mathematics: { color: '#f59e0b', softBg: '#fffbeb', textColor: '#b45309' },
-  EVS: { color: '#0ea5e9', softBg: '#f0f9ff', textColor: '#0369a1' },
-  Science: { color: '#0284c7', softBg: '#f0f9ff', textColor: '#0369a1' },
-  'Social Science': { color: '#10b981', softBg: '#ecfdf5', textColor: '#047857' },
-  Physics: { color: '#2563eb', softBg: '#eff6ff', textColor: '#1d4ed8' },
-  Chemistry: { color: '#8b5cf6', softBg: '#f5f3ff', textColor: '#6d28d9' },
+  Language: { color: '#4f7df3', softBg: '#eef3ff', textColor: '#254eb8' },
+  Hindi: { color: '#f06292', softBg: '#fff0f6', textColor: '#c2185b' },
+  Mathematics: { color: '#f5a623', softBg: '#fff8eb', textColor: '#b76e00' },
+  EVS: { color: '#20b2aa', softBg: '#eafaf9', textColor: '#0e7872' },
+  Science: { color: '#29a3e5', softBg: '#edf8ff', textColor: '#0b6ea6' },
+  'Social Science': { color: '#22b573', softBg: '#ecfdf4', textColor: '#0e7c4b' },
+  Physics: { color: '#3b82f6', softBg: '#eff6ff', textColor: '#1d4ed8' },
+  Chemistry: { color: '#8b5cf6', softBg: '#f4f0ff', textColor: '#5b21b6' },
 };
 
 function makeSubj(

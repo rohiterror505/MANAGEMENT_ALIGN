@@ -12,7 +12,7 @@ import {
 import { GitCompareArrows, X, Sparkles, Plus, TrendingUp, AlertTriangle, Users, BookOpen, Award, Brain } from 'lucide-react';
 import { School } from '../types/school';
 import { COMPARE_COLORS, ZONE_COLORS } from '../data/benchmarks';
-import { getStageById, LEARNING_STAGES, StageId } from '../data/stages';
+import { getStageById, StageId } from '../data/stages';
 import { avg, round1, ZONES } from '../utils/analytics';
 import {
   BLOOM_LEVEL_DEFS,
@@ -35,6 +35,7 @@ interface CompareViewProps {
   onSetPinnedIds: (ids: string[]) => void;
   onRemovePin: (id: string) => void;
   onAddPin: (id: string) => void;
+  stageId?: StageId;
 }
 
 function getScorePillStyle(val: number): React.CSSProperties {
@@ -50,12 +51,22 @@ export const CompareView: React.FC<CompareViewProps> = ({
   onSetPinnedIds,
   onRemovePin,
   onAddPin,
+  stageId: controlledStageId,
 }) => {
   const [compareMode, setCompareMode] = useState<CompareMode>('marks');
   const [activeTab, setActiveTab] = useState<CompareTab>('subjects');
-  const [stageId, setStageId] = useState<StageId>('secondary');
+  const [localStageId] = useState<StageId>('secondary');
+  const stageId = controlledStageId ?? localStageId;
   const [selectedGrade, setSelectedGrade] = useState<string | 'All'>('All');
   const [subjectId, setSubjectId] = useState<string>('science');
+
+  React.useEffect(() => {
+    setSelectedGrade('All');
+    const nextStage = getStageById(stageId);
+    if (!nextStage.subjects.some((s) => s.id === subjectId)) {
+      setSubjectId(nextStage.subjects[0].id);
+    }
+  }, [stageId]);
 
   const stage = useMemo(() => getStageById(stageId), [stageId]);
   const activeSubject = useMemo(
@@ -346,23 +357,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
         </div>
       </div>
 
-      {/* Stage + Class + Subject + Presets Toolbar */}
+      {/* Active Stage Badge + Class + Subject + Presets Toolbar (stages live in sidebar) */}
       <div className="flex flex-wrap items-center gap-2">
-        <select
-          value={stageId}
-          onChange={(e) => {
-            const nextId = e.target.value as StageId;
-            setStageId(nextId);
-            setSelectedGrade('All');
-            const nextStage = getStageById(nextId);
-            if (!nextStage.subjects.some((s) => s.id === subjectId)) setSubjectId(nextStage.subjects[0].id);
-          }}
-          className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:border-[#114b9e]"
-        >
-          {LEARNING_STAGES.map((st) => (
-            <option key={st.id} value={st.id}>{st.shortLabel} ({st.gradeRange})</option>
-          ))}
-        </select>
+        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#114b9e] bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg">
+          {stage.label} ({stage.gradeRange})
+        </span>
 
         <select
           value={selectedGrade}

@@ -116,16 +116,24 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSelectReportMap = (mode: ReportMode) => {
+  const handleSelectReportMap = (mode: ReportMode, stageId?: StageId) => {
     setMapMode(mode);
+    if (stageId) setSelectedStage(stageId);
     setActiveView('map');
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSelectCompareStage = (stageId: StageId) => {
+    setSelectedStage(stageId);
+    setActiveView('compare');
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const activeStageMeta = getStageById(selectedStage);
   const breadcrumbSub =
-    activeView === 'marks' || activeView === 'competency' || activeView === 'blooms'
+    activeView === 'marks' || activeView === 'competency' || activeView === 'blooms' || activeView === 'compare'
       ? `${activeStageMeta.shortLabel} (${activeStageMeta.gradeRange})`
       : activeView === 'map'
       ? `${mapMode === 'marks' ? 'Marks-Wise' : mapMode === 'competency' ? 'Competency-Wise' : 'Bloom’s'} · ${activeStageMeta.shortLabel}`
@@ -145,6 +153,7 @@ export function App() {
           onSelectView={(v) => handleNavigate(v)}
           onSelectReportStage={handleSelectReportStage}
           onSelectReportMap={handleSelectReportMap}
+          onSelectCompareStage={handleSelectCompareStage}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
           pinnedCount={pinnedIds.length}
@@ -166,6 +175,7 @@ export function App() {
               onSelectView={(v) => handleNavigate(v)}
               onSelectReportStage={handleSelectReportStage}
               onSelectReportMap={handleSelectReportMap}
+              onSelectCompareStage={handleSelectCompareStage}
               collapsed={false}
               onToggleCollapse={() => setMobileMenuOpen(false)}
               pinnedCount={pinnedIds.length}
@@ -343,6 +353,7 @@ export function App() {
               onSetPinnedIds={setPinnedIds}
               onRemovePin={(id) => setPinnedIds((p) => p.filter((x) => x !== id))}
               onAddPin={handleAddPin}
+              stageId={selectedStage}
             />
           )}
         </main>

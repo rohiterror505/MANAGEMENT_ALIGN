@@ -305,35 +305,50 @@ export const MarksWiseView: React.FC<MarksWiseViewProps> = ({
                 { name: 'Boys', score: stats.boysAvg },
                 { name: 'Girls', score: stats.girlsAvg },
               ];
-              const locData = stats.byLocation.map((l) => ({ name: l.label, score: l.score }));
+              const categoryData = stats.byCategory.map((c) => ({ name: c.label, score: c.score }));
               const boardData = stats.byBoard.map((b) => ({ name: b.label, score: b.score }));
 
               return (
                 <div key={subj.id} className="card-surface overflow-hidden">
-                  {/* Solid Colored Subject Header */}
+                  {/* Crisp Luminous Subject Header */}
                   <div
-                    className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-white"
-                    style={{ backgroundColor: subj.color }}
+                    className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 border-l-4"
+                    style={{
+                      background: `linear-gradient(90deg, ${subj.softBg} 0%, #ffffff 100%)`,
+                      borderLeftColor: subj.color,
+                    }}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-sm font-extrabold">{subj.label}</span>
-                      <span className="text-[11px] font-semibold bg-white/20 px-2 py-0.5 rounded-full">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: subj.color }}
+                      />
+                      <span className="text-sm font-extrabold" style={{ color: subj.textColor }}>
+                        {subj.label}
+                      </span>
+                      <span className="text-[11px] font-semibold bg-white/85 border border-slate-200/80 text-slate-600 px-2 py-0.5 rounded-full">
                         {selectedGrade === 'All' ? `${stage.shortLabel} (${stage.gradeRange})` : selectedGrade}
                       </span>
-                      <span className="text-[11px] font-semibold bg-white/20 px-2 py-0.5 rounded-full">
+                      <span
+                        className={`text-[11px] font-semibold bg-white/85 border px-2 py-0.5 rounded-full ${
+                          stats.below40Pct > 16
+                            ? 'border-rose-200 text-rose-700'
+                            : 'border-slate-200/80 text-slate-600'
+                        }`}
+                      >
                         &lt;40% Risk: {stats.below40Pct}%
                       </span>
                     </div>
 
                     <button
                       onClick={() => setDrillSubjectId(subj.id)}
-                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-white text-slate-900 hover:bg-slate-100 text-[11px] font-bold shadow-xs transition-colors"
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 hover:border-slate-300 hover:text-slate-900 text-[11px] font-bold shadow-xs transition-colors"
                     >
                       Drill Down Schools <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
 
-                  {/* Clean 4-panel Grid: Overall · By Gender · By Location · By Board */}
+                  {/* Clean 4-panel Grid: Overall · By Gender · By Category · By Board */}
                   <div className="p-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-3.5">
                     <div className="xl:col-span-4 border border-slate-100 rounded-xl p-3 bg-slate-50/40">
                       <div className="text-xs font-bold text-slate-700 mb-1">Overall Performance</div>
@@ -371,15 +386,15 @@ export const MarksWiseView: React.FC<MarksWiseViewProps> = ({
                     </div>
 
                     <div className="xl:col-span-3 border border-slate-100 rounded-xl p-3 bg-slate-50/40">
-                      <div className="text-xs font-bold text-slate-700 mb-1">By Location</div>
+                      <div className="text-xs font-bold text-slate-700 mb-1">By Category</div>
                       <div className="h-[135px] min-h-[135px] w-full">
                         <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={locData} margin={{ top: 8, right: 6, left: -24, bottom: 2 }}>
+                          <BarChart data={categoryData} margin={{ top: 8, right: 6, left: -24, bottom: 2 }}>
                             <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                             <XAxis dataKey="name" tick={{ fontSize: 10, fontWeight: 600 }} />
                             <YAxis domain={[0, 100]} tick={{ fontSize: 9.5 }} />
                             <Tooltip formatter={(v: number, name: string) => [`${v}%`, name]} />
-                            <Bar dataKey="score" name="Avg %" fill={subj.color} radius={[4, 4, 0, 0]} barSize={28} />
+                            <Bar dataKey="score" name="Avg %" fill={subj.color} radius={[4, 4, 0, 0]} barSize={24} />
                           </BarChart>
                         </ResponsiveContainer>
                       </div>
